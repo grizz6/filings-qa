@@ -5,11 +5,18 @@ import pandas as pd
 import streamlit as st
 from client import ApiError, call, load_config, series_color
 
-st.set_page_config(page_title="Monitoring · Filings Q&A", page_icon="📈", layout="wide")
+st.set_page_config(page_title="Monitoring | Filings Q&A", page_icon="📈", layout="wide")
 cfg = load_config()["app"]
 
 st.title("Monitoring")
-days = st.radio("Period", [7, 14, 30], index=1, horizontal=True, format_func=lambda d: f"{d} days")
+intro, period = st.columns([3, 1], vertical_alignment="bottom")
+intro.write("How the app is used and how well it answers, from its question log.")
+days = (
+    period.segmented_control(
+        "Period", [7, 14, 30], default=14, format_func=lambda d: f"{d} days", width="stretch"
+    )
+    or 14
+)
 
 try:
     s = call("GET", "/stats", params={"days": days})
@@ -30,17 +37,27 @@ k = st.columns(4)
 k[0].metric(
     "Questions",
     s["total"],
-    help=f"{s['answered']} answered · {s['refused']} refused · {s['errors']} errors",
+    help=f"{s['answered']} answered, {s['refused']} declined, {s['errors']} errors.",
+    border=True,
 )
 k[1].metric(
-    "Refusal rate", pct(s["refusal_rate"]), help="Share answered 'Not found in the filings.'"
+    "Refusal rate",
+    pct(s["refusal_rate"]),
+    help="Share answered 'Not found in the filings.'",
+    border=True,
 )
-k[2].metric("Latency p50 / p95", f"{secs(s['latency_p50_ms'])} / {secs(s['latency_p95_ms'])}")
+k[2].metric(
+    "Response time",
+    f"{secs(s['latency_p50_ms'])} / {secs(s['latency_p95_ms'])}",
+    help="Median, then the slowest 5% of answers.",
+    border=True,
+)
 k[3].metric(
-    "Low-confidence retrievals",
+    "Weak matches",
     pct(s["low_confidence_rate"]),
-    help=f"Best chunk scored below {cfg['low_confidence_score']:.2f}. "
+    help=f"Questions whose best passage scored below {cfg['low_confidence_score']:.2f}. "
     "A rising share means questions drift away from what the filings cover.",
+    border=True,
 )
 
 if s["total"] == 0:
@@ -60,19 +77,19 @@ with left:
         alt.Chart(daily)
         .mark_bar(color=color, cornerRadiusTopLeft=4, cornerRadiusTopRight=4)
         .encode(
-            x=alt.X("day:O", sort=None, title=None),
+            x=alt.X("day:O", sort=None, title=None, axis=alt.Axis(labelAngle=0)),
             y=alt.Y("questions:Q", title="questions"),
             tooltip=["day", "questions", "refused", "errors"],
         )
     )
     st.altair_chart(bars, width="stretch")
 with right:
-    st.subheader("Median latency per day")
+    st.subheader("Median response time per day")
     line = (
         alt.Chart(daily)
         .mark_line(color=color, strokeWidth=2, point=alt.OverlayMarkDef(size=64, color=color))
         .encode(
-            x=alt.X("day:O", sort=None, title=None),
+            x=alt.X("day:O", sort=None, title=None, axis=alt.Axis(labelAngle=0)),
             y=alt.Y("latency_p50_s:Q", title="seconds"),
             tooltip=["day", alt.Tooltip("latency_p50_s:Q", title="median s", format=".1f")],
         )
