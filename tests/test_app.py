@@ -100,15 +100,15 @@ def test_client_turns_api_errors_into_readable_messages(api):
 def test_ask_page_renders_examples_and_companies(api):
     at = page("Ask.py")
     assert at.title[0].value == "Filings Q&A"
-    assert sum("?" in b.label for b in at.button) == 4  # example questions
-    assert "Tesla (TSLA)" in at.caption[0].value
+    assert len(at.button_group[0].options) == 4  # example chips
+    assert any(c.value.startswith("Covers Apple, Microsoft") for c in at.caption)
 
 
-def test_example_button_fills_the_question(api):
+def test_example_chip_fills_the_question_and_can_be_chosen_again(api):
     at = page("Ask.py")
-    next(b for b in at.button if "Tesla" in b.label).click()
-    at.run()
+    at.button_group[0].set_value("Tesla and its suppliers").run()
     assert at.text_input[0].value == "What does Tesla say about supply chain risk?"
+    assert at.button_group[0].value is None
 
 
 def test_ask_shows_cited_answer_and_sources(api):
@@ -116,8 +116,8 @@ def test_ask_shows_cited_answer_and_sources(api):
     at = ask(page("Ask.py"), "What does Tesla say about supply chain risk?")
     text = " ".join(m.value for m in at.markdown)
     assert "Component shortages could delay production [1]." in text
-    assert "[open the 10-K](https://sec/t)" in text
-    assert any(e.label == "Retrieved excerpts (2)" for e in at.expander)
+    assert "[Open the 10-K](https://sec/t)" in text
+    assert [t.label for t in at.tabs] == ["Sources (1)", "Relevance", "All passages (2)"]
     assert any("2.3 s" in c.value for c in at.caption)
     method, path, kwargs = api["_seen"][-1]
     assert (method, path) == ("POST", "/ask")
@@ -426,11 +426,11 @@ def test_compare_needs_a_question_and_two_companies(api):
 def test_answer_view_highlights_support_charts_passages_and_offers_a_download(api):
     api["/ask"] = (200, ANSWER)
     at = ask(page("Ask.py"), "What does Tesla say about supply chain risk?")
-    cited = next(e for e in at.expander if e.label == "[1] TSLA · TSLA_1A_0002")
+    cited = next(e for e in at.expander if e.label == "[1] Tesla (TSLA_1A_0002)")
     text = " ".join(m.value for m in cited.markdown)
     assert ":blue-background[Component shortages could delay production of our vehicles.]" in text
     assert len(at.get("vega_lite_chart")) == 1  # passage relevance chart
-    assert at.get("download_button")[0].proto.label == "Download answer (Markdown)"
+    assert at.get("download_button")[0].proto.label == "Download answer"
 
 
 def test_answer_stays_on_screen_after_other_interactions(api):
