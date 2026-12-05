@@ -166,7 +166,7 @@ def search_settings_sidebar(cfg: dict, choose_companies: bool = True) -> dict:
                 key="setting_companies",
                 on_change=keep,
                 args=("companies",),
-                placeholder="The ones named in the question",
+                placeholder="From your question",
                 help="Leave empty to search the companies your question names (or all of them).",
             )
         st.slider(
