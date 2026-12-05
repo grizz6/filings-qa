@@ -148,8 +148,8 @@ def test_monitoring_page_shows_kpis_charts_and_recent_questions(api):
     assert metrics == {
         "Questions": "3",
         "Refusal rate": "33%",
-        "Latency p50 / p95": "2.1 s / 4.8 s",
-        "Low-confidence retrievals": "25%",
+        "Response time": "2.1 s / 4.8 s",
+        "Weak matches": "25%",
     }
     assert len(at.get("vega_lite_chart")) == 2
     assert len(at.dataframe) >= 1
