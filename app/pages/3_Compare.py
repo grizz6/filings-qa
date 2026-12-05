@@ -13,51 +13,63 @@ from client import (
 )
 
 MIN_COMPANIES, MAX_COMPANIES = 2, 4
-EXAMPLES = [
-    ("How do they describe supply chain risk?", ["TSLA", "NKE", "WMT"]),
-    ("How could cybersecurity incidents affect them?", ["JPM", "MSFT", "NFLX"]),
-    ("What do they say about climate change?", ["XOM", "DAL", "PFE"]),
-]
+# Example chips: label -> (question, companies).
+EXAMPLES = {
+    "Supply chains: Tesla, Nike, Walmart": (
+        "How do they describe supply chain risk?",
+        ["TSLA", "NKE", "WMT"],
+    ),
+    "Cyber attacks: JPMorgan, Microsoft, Netflix": (
+        "How could cybersecurity incidents affect them?",
+        ["JPM", "MSFT", "NFLX"],
+    ),
+    "Climate: Exxon, Delta, Pfizer": (
+        "What do they say about climate change?",
+        ["XOM", "DAL", "PFE"],
+    ),
+}
 
-st.set_page_config(page_title="Compare · Filings Q&A", page_icon="⚖️", layout="wide")
+st.set_page_config(page_title="Compare | Filings Q&A", page_icon="⚖️", layout="wide")
 cfg = load_config()
 names = cfg["companies"]
 settings = search_settings_sidebar(cfg, choose_companies=False)
 
 st.title("Compare companies")
 st.write(
-    "Ask one question and read how each company answers it in its own **Risk Factors** "
-    "section. Each answer comes only from that company's 10-K and cites it."
-)
-st.caption(
-    "Write the question without a company name, e.g. *How do they describe supply chain "
-    "risk?* Each company counts as one question toward the app's daily limit."
+    "Ask one question and read each company's answer side by side. Every answer comes only "
+    "from that company's own 10-K and cites it."
 )
 
 st.session_state.setdefault("compare_question", "")
 st.session_state.setdefault("compare_companies", ["TSLA", "NKE"])
-cols = st.columns(len(EXAMPLES))
-for i, (question, tickers) in enumerate(EXAMPLES):
-    help_text = "Compares " + ", ".join(names[t] for t in tickers)
-    if cols[i].button(question, key=f"cmp{i}", help=help_text, width="stretch"):
-        st.session_state.compare_question = question
-        st.session_state.compare_companies = tickers
 
-with st.form("compare"):
+
+def use_example():
+    question, tickers = EXAMPLES[st.session_state.compare_example]
+    st.session_state.compare_question = question
+    st.session_state.compare_companies = tickers
+    st.session_state.compare_example = None  # so the same chip can be chosen again
+
+
+with st.form("compare", border=False):
     question = st.text_input(
         "Question",
         key="compare_question",
         max_chars=cfg["app"]["max_question_chars"],
-        placeholder="e.g. How do they describe supply chain risk?",
+        placeholder="How do they describe supply chain risk?",
+        help="Leave out company names: the question is put to each company you pick.",
     )
-    chosen = st.multiselect(
+    pick, button = st.columns([5, 1], vertical_alignment="bottom")
+    chosen = pick.multiselect(
         f"Companies ({MIN_COMPANIES} to {MAX_COMPANIES})",
         list(names),
         key="compare_companies",
         format_func=lambda t: f"{names[t]} ({t})",
         max_selections=MAX_COMPANIES,
     )
-    submitted = st.form_submit_button("Compare", type="primary")
+    submitted = button.form_submit_button("Compare", type="primary", width="stretch")
+st.pills("Try", list(EXAMPLES), key="compare_example", on_change=use_example)
+st.caption("Each company counts as one question toward the app's daily limit.")
 
 if submitted:
     if not question.strip():
@@ -87,6 +99,23 @@ if not done:
 
 st.subheader(done["question"])
 answers = done["answers"]
+for col, (ticker, result) in zip(st.columns(len(answers)), answers.items(), strict=True):
+    with col, st.container(border=True):
+        st.markdown(f"**{names[ticker]}**")
+        if "error" in result:
+            st.warning(result["error"])
+            continue
+        if result["refused"]:
+            st.info("Not found in this filing.")
+        else:
+            st.markdown(safe_markdown(result["answer"]))
+            links = ", ".join(
+                f'[{c["n"]}]({c["source_url"]} "{c["id"]}")' for c in result["citations"]
+            )
+            if links:
+                st.caption(f"Sources in the 10-K: {links}")
+        st.caption(f"Answered in {result['latency_ms'] / 1000:.1f} s")
+
 fit = pd.DataFrame(
     [
         {"company": f"{names[t]} ({t})", "similarity": max(s["score"] for s in r["sources"])}
@@ -95,9 +124,8 @@ fit = pd.DataFrame(
     ]
 )
 if not fit.empty:
-    st.caption(
-        "How directly each filing addresses the question: the similarity of its best passage."
-    )
+    st.markdown("**How directly each filing addresses the question**")
+    st.caption("The similarity of each company's best-matching passage to the question.")
     chart = (
         alt.Chart(fit)
         .mark_bar(color=series_color(), cornerRadiusEnd=4)
@@ -117,20 +145,6 @@ if not fit.empty:
             ),
             tooltip=["company", alt.Tooltip("similarity:Q", format=".2f")],
         )
-        .properties(height=34 * len(fit) + 30)
+        .properties(height=44 * len(fit) + 70)
     )
     st.altair_chart(chart, width="stretch")
-
-for col, (ticker, result) in zip(st.columns(len(answers)), answers.items(), strict=True):
-    with col, st.container(border=True):
-        st.markdown(f"#### {names[ticker]} ({ticker})")
-        if "error" in result:
-            st.warning(result["error"])
-            continue
-        if result["refused"]:
-            st.info("Not found in this filing.")
-        else:
-            st.markdown(safe_markdown(result["answer"]))
-            for c in result["citations"]:
-                st.markdown(f"[{c['n']}] `{c['id']}` · [open the 10-K]({c['source_url']})")
-        st.caption(f"Answered in {result['latency_ms'] / 1000:.1f} s")
