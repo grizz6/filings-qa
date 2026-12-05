@@ -392,13 +392,13 @@ def test_compare_asks_each_company_its_own_filing(api):
     assert [a["settings"]["companies"] for a in asked] == [["TSLA"], ["NKE"]]
     assert {a["question"] for a in asked} == {"How do they describe supply chain risk?"}
     text = " ".join(m.value for m in at.markdown)
-    assert "#### Tesla (TSLA)" in text and "#### Nike (NKE)" in text
+    assert "**Tesla**" in text and "**Nike**" in text
     assert text.count("Component shortages could delay production [1].") == 2
 
 
 def test_compare_example_fills_question_and_companies(api):
     at = compare_page()
-    press(at, "How could cybersecurity incidents affect them?")
+    at.button_group[0].set_value("Cyber attacks: JPMorgan, Microsoft, Netflix").run()
     assert at.text_input[0].value == "How could cybersecurity incidents affect them?"
     assert at.multiselect[0].value == ["JPM", "MSFT", "NFLX"]
 
