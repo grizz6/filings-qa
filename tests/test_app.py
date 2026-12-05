@@ -345,7 +345,8 @@ def test_risk_explorer_draws_the_map_and_drills_into_a_cell(api, fresh_cache):
     assert at.title[0].value == "Risk Explorer"
     assert at.multiselect[0].value == ["Cybersecurity", "Climate"]
     assert at.selectbox[1].value == "Tesla (TSLA)"  # strongest company for the topic first
-    assert any("TSLA passage on Cybersecurity" in c.value for c in at.caption)
+    assert any("TSLA passage on Cybersecurity" in m.value for m in at.markdown)
+    assert any("**Tesla on cybersecurity**" in m.value for m in at.markdown)
     assert any("[Open the 10-K](https://sec/TSLA)" in m.value for m in at.markdown)
 
 

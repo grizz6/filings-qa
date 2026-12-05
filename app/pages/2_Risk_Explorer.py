@@ -3,40 +3,41 @@
 import altair as alt
 import pandas as pd
 import streamlit as st
-from client import SEQUENTIAL, ApiError, call, load_config, series_color
+from client import SEQUENTIAL, ApiError, call, escape_markdown, load_config, series_color
 
 MAX_CUSTOM_TOPICS = 3
 
-st.set_page_config(page_title="Risk Explorer · Filings Q&A", page_icon="🗺️", layout="wide")
+st.set_page_config(page_title="Risk Explorer | Filings Q&A", page_icon="🗺️", layout="wide")
 cfg = load_config()
 
 st.title("Risk Explorer")
 st.write(
-    "How closely each company's **Risk Factors** section speaks to each risk topic. A cell's "
-    "score is the similarity (0 to 1) between the topic and that company's best-matching "
-    "passage: higher means the filing has a passage squarely about it. No AI model writes "
-    "anything here; the scores come straight from the search index."
+    "How closely each company's Risk Factors section covers common risks. A darker cell means "
+    "the filing has a passage squarely on that topic. Scores (0 to 1) come straight from the "
+    "search index; no AI writes anything on this page."
 )
 
 st.session_state.setdefault("custom_topics", {})
 custom = st.session_state.custom_topics
 
-with st.expander("Add your own topic"):
-    with st.form("topic", clear_on_submit=True):
-        c1, c2 = st.columns([1, 3])
-        name = c1.text_input("Name", max_chars=30, placeholder="e.g. Water")
-        text = c2.text_input(
-            "What to look for", max_chars=200, placeholder="e.g. water scarcity and drought"
+
+def add_topic_form():
+    """The 'Add a topic' pop-over: a visitor's own topics, up to MAX_CUSTOM_TOPICS."""
+    with st.form("topic", clear_on_submit=True, border=False):
+        name = st.text_input("Name", max_chars=30, placeholder="Water")
+        text = st.text_input(
+            "What to look for", max_chars=200, placeholder="water scarcity and drought"
         )
-        if st.form_submit_button("Add topic"):
+        if st.form_submit_button("Add topic", type="primary"):
             if not name.strip() or len(text.strip()) < 3:
                 st.warning("Give the topic a name and a short description.")
             elif len(custom) >= MAX_CUSTOM_TOPICS and name.strip() not in custom:
-                st.warning(f"Up to {MAX_CUSTOM_TOPICS} topics of your own; remove one first.")
+                st.warning(f"You can add up to {MAX_CUSTOM_TOPICS} topics. Remove one first.")
             else:
                 custom[name.strip()] = text.strip()
+                st.rerun()  # the map above was drawn before this topic existed
     if custom:
-        st.caption("Your topics: " + " · ".join(custom))
+        st.caption("Your topics: " + ", ".join(custom))
         if st.button("Remove my topics"):
             custom.clear()
             st.rerun()
@@ -63,14 +64,19 @@ if cells.empty:
     st.stop()
 cells["company"] = cells["ticker"].map(lambda t: f"{companies[t]} ({t})")
 
-controls = st.columns([3, 2])
+controls = st.columns([5, 3, 1.6], vertical_alignment="bottom")
 shown = controls[0].multiselect("Topics", data["topics"], default=data["topics"])
-color_by = controls[1].radio(
-    "Colour by",
-    ["Similarity", "Relative within topic"],
-    horizontal=True,
-    help="Relative: 1 is the company that discusses the topic most, 0 the one that does least.",
+color_by = (
+    controls[1].segmented_control(
+        "Colour by",
+        ["Similarity", "Relative within topic"],
+        default="Similarity",
+        help="Relative: 1 is the company that discusses the topic most, 0 the one that does least.",
+    )
+    or "Similarity"
 )
+with controls[2].popover("Add a topic", icon=":material/add:", width="stretch"):
+    add_topic_form()
 if not shown:
     st.info("Pick at least one topic.")
     st.stop()
@@ -110,8 +116,8 @@ labels = base.mark_text(fontSize=11).encode(
 )
 st.altair_chart((heat + labels).properties(height=34 * len(shown) + 60), width="stretch")
 
-st.subheader("Look closer")
-left, right = st.columns([2, 3])
+st.subheader("One topic up close")
+left, right = st.columns([2, 3], gap="large")
 with left:
     topic = st.selectbox("Topic", shown)
     by_topic = view[view["topic"] == topic].sort_values("score", ascending=False)
@@ -140,10 +146,9 @@ with left:
 with right:
     pick = st.selectbox("Company", by_topic["company"].tolist())
     cell = by_topic[by_topic["company"] == pick].iloc[0]
-    st.markdown(
-        f"**{pick}** on **{topic}** · similarity {cell['score']:.2f} · `{cell['chunk_id']}`"
-    )
-    st.caption(cell["snippet"])
+    st.markdown(f"**{companies[cell['ticker']]} on {topic.lower()}**")
+    st.caption(f"Best passage {cell['chunk_id']}, similarity {cell['score']:.2f}")
+    st.markdown(escape_markdown(cell["snippet"]))
     st.markdown(f"[Open the 10-K]({cell['source_url']})")
     if st.button("Ask about this", type="primary"):
         name = companies[cell["ticker"]]
