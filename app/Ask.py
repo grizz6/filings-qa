@@ -32,13 +32,13 @@ st.set_page_config(page_title="Filings Q&A", page_icon="📄", layout="centered"
 start_warmup()  # load the search models while the visitor reads the page
 cfg = load_config()
 settings = search_settings_sidebar(cfg)
-names = list(cfg["companies"].values())
+n_companies, n_sectors = len(cfg["companies"]), len(cfg["sectors"])
 
 st.title("Filings Q&A")
 st.write(
-    "Ask what ten large US companies say about the risks they face. Answers come only from "
-    "the Risk Factors section of each company's latest annual report (10-K) and cite the "
-    "passages they use."
+    f"Ask what {n_companies} large US companies say about the risks they face. Answers come "
+    "only from the Risk Factors section of each company's latest annual report (10-K) and "
+    "cite the passages they use."
 )
 
 try:
@@ -71,7 +71,10 @@ with st.form("ask", border=False):
     )
     submitted = button.form_submit_button("Ask", type="primary", width="stretch")
 st.pills("Try", list(EXAMPLES), key="example", on_change=use_example)
-st.caption(f"Covers {', '.join(names[:-1])} and {names[-1]}.")
+st.caption(
+    f"Covers {n_companies} companies in {n_sectors} sectors, from Apple to Visa. Narrow the "
+    "search by sector or company in the sidebar."
+)
 
 if submitted and question.strip():
     with st.spinner("Searching the filings and writing a cited answer…"):

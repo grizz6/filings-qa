@@ -101,7 +101,7 @@ def test_ask_page_renders_examples_and_companies(api):
     at = page("Ask.py")
     assert at.title[0].value == "Filings Q&A"
     assert len(at.button_group[0].options) == 4  # example chips
-    assert any(c.value.startswith("Covers Apple, Microsoft") for c in at.caption)
+    assert any(c.value.startswith("Covers 30 companies in 8 sectors") for c in at.caption)
 
 
 def test_example_chip_fills_the_question_and_can_be_chosen_again(api):
@@ -123,7 +123,8 @@ def test_ask_shows_cited_answer_and_sources(api):
     assert (method, path) == ("POST", "/ask")
     assert kwargs["json"] == {
         "question": "What does Tesla say about supply chain risk?",
-        "settings": {"companies": None, "passages": client.load_config()["retrieval"]["top_k"],
+        "settings": {"sectors": None, "companies": None,
+                     "passages": client.load_config()["retrieval"]["top_k"],
                      "rerank": True, "detail": "short"},
     }  # fmt: skip
 
@@ -298,14 +299,15 @@ def test_no_warmup_when_a_separate_api_serves_requests(monkeypatch):
 def test_sidebar_settings_are_sent_with_the_question(api):
     api["/ask"] = (200, ANSWER)
     at = page("Ask.py")
-    at.sidebar.multiselect[0].select("NKE")
+    at.sidebar.multiselect[1].select("NKE")
     at.sidebar.slider[0].set_value(4)
     at.sidebar.toggle[0].set_value(False)
     at.sidebar.radio[0].set_value("detailed")
     at.run()
     ask(at, "How are tariffs described?")
     sent = api["_seen"][-1][2]["json"]["settings"]
-    assert sent == {"companies": ["NKE"], "passages": 4, "rerank": False, "detail": "detailed"}
+    assert sent == {"sectors": None, "companies": ["NKE"], "passages": 4, "rerank": False,
+                    "detail": "detailed"}  # fmt: skip
 
 
 def test_sidebar_reset_restores_the_defaults(api):
@@ -456,3 +458,28 @@ def test_answer_markdown_records_answer_sources_and_settings():
 def test_filing_text_cannot_turn_into_markdown_or_latex():
     out = client.highlighted_passage("Costs of $5 *million* [see] # note", "Costs of $5")
     assert out == ":blue-background[Costs of \\$5] \\*million\\* \\[see\\] \\# note"
+
+
+def test_sector_picker_narrows_the_companies_and_is_sent(api):
+    api["/ask"] = (200, ANSWER)
+    at = page("Ask.py")
+    at.sidebar.multiselect[1].select("TSLA")  # a company first, then a sector without it
+    at.run()
+    at.sidebar.multiselect[0].select("Energy")
+    at.run()
+    assert at.sidebar.multiselect[1].options == ["Exxon Mobil (XOM)", "Chevron (CVX)"]
+    assert at.sidebar.multiselect[1].value == []  # Tesla is not in Energy, so it is dropped
+    ask(at, "Who mentions oil prices?")
+    sent = api["_seen"][-1][2]["json"]["settings"]
+    assert sent["sectors"] == ["Energy"] and sent["companies"] is None
+
+
+def test_risk_explorer_sector_filter_narrows_the_columns(api, fresh_cache):
+    api["/risk-map"] = (200, {**RISK_MAP, "sectors": {"Autos": ["TSLA"],
+                                                       "Consumer & retail": ["NKE"]}})  # fmt: skip
+    at = page("pages/2_Risk_Explorer.py")
+    assert at.selectbox[1].options == ["Tesla (TSLA)", "Nike (NKE)"]
+    next(m for m in at.multiselect if m.label == "Sectors").select("Consumer & retail")
+    at.run()
+    assert not at.exception, at.exception
+    assert at.selectbox[1].options == ["Nike (NKE)"]

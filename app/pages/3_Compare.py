@@ -32,6 +32,7 @@ EXAMPLES = {
 st.set_page_config(page_title="Compare | Filings Q&A", page_icon="⚖️", layout="wide")
 cfg = load_config()
 names = cfg["companies"]
+sector_of = {t: sector for sector, tickers in cfg["sectors"].items() for t in tickers}
 settings = search_settings_sidebar(cfg, choose_companies=False)
 
 st.title("Compare companies")
@@ -64,7 +65,7 @@ with st.form("compare", border=False):
         f"Companies ({MIN_COMPANIES} to {MAX_COMPANIES})",
         list(names),
         key="compare_companies",
-        format_func=lambda t: f"{names[t]} ({t})",
+        format_func=lambda t: f"{names[t]} ({t}), {sector_of[t]}",
         max_selections=MAX_COMPANIES,
     )
     submitted = button.form_submit_button("Compare", type="primary", width="stretch")
