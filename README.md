@@ -9,12 +9,14 @@ exact passages of their SEC filings.**
 
 ## What's inside
 
-- **Data pipeline:** SEC EDGAR 10-K filings → *Item 1A. Risk Factors* → 400-word chunks →
-  `all-MiniLM-L6-v2` embeddings → Supabase Postgres with pgvector
+- **Data pipeline:** SEC EDGAR 10-K filings of 30 companies in 8 sectors → *Item 1A. Risk
+  Factors* → 400-word chunks → `all-MiniLM-L6-v2` embeddings → Supabase Postgres with
+  pgvector; each company's previous 10-K is compared paragraph by paragraph with the latest
 - **Question answering:** company-aware vector search (top 20 passages) → cross-encoder
   re-ranking keeps the best 8 → Google Gemini writes an answer that cites every passage it uses
-- **Web app:** Streamlit (Ask, Risk Explorer, Compare and Monitoring pages) and a FastAPI
-  service, packaged with Docker and hosted on Streamlit Community Cloud
+- **Web app:** Streamlit (Ask, Risk Explorer, Compare, What changed, About the data and
+  Monitoring pages) and a FastAPI service, packaged with Docker and hosted on Streamlit
+  Community Cloud
 - **Quality:** a verified 50-question benchmark that scores both retrieval and the final
   answers, experiments tracked in MLflow, and an evaluation gate on every change
 - **Operations:** GitHub Actions for testing, deployment, daily live checks and
@@ -44,19 +46,31 @@ can be checked in seconds. When the filing does not cover a question, the app re
 >
 > **Source [8]:** TSLA 10-K, Item 1A
 
-**Companies covered:** Apple, Microsoft, Tesla, JPMorgan Chase, Walmart, Pfizer,
-Exxon Mobil, Nike, Netflix and Delta Air Lines.
+**Companies covered:** 30 large US companies in 8 sectors.
+
+| Sector | Companies |
+|---|---|
+| Technology | Apple, Microsoft, Nvidia, Alphabet, Meta Platforms |
+| Media & telecom | Netflix, Disney, Verizon |
+| Financials | JPMorgan Chase, Bank of America, Goldman Sachs, Visa |
+| Healthcare | Pfizer, Johnson & Johnson, UnitedHealth Group, Eli Lilly |
+| Energy | Exxon Mobil, Chevron |
+| Consumer & retail | Walmart, Amazon, Costco, Nike, Coca-Cola, McDonald's |
+| Industrials & transport | Delta Air Lines, Boeing, Caterpillar, UPS |
+| Autos | Tesla, Ford Motor |
 
 ## Using the app
 
 | Page | What it does |
 |---|---|
-| **Ask** | Ask a question and get a cited answer. Each cited passage opens with the sentence that best supports the answer highlighted, a chart shows how relevant every retrieved passage was, and the answer downloads as Markdown with its sources. |
-| **Risk Explorer** | A heatmap of twelve risk topics across the ten companies, scored by how closely each filing has a passage on the topic. Add your own topics, colour by raw or relative score, rank the companies on one topic and read the passage behind any cell. No language model is called, so it is free to use. |
+| **Ask** | Ask a question and get a cited answer. Each cited passage opens with the sentence that best supports the answer highlighted, a chart shows how relevant every retrieved passage was, and the answer downloads as Markdown with its sources. The page address links to the question, and the sidebar keeps recent questions. |
+| **Risk Explorer** | A heatmap of twelve risk topics across the 30 companies, filterable by sector, scored by how closely each filing has a passage on the topic. Add your own topics, colour by raw or relative score, rank the companies on one topic and read the passage behind any cell. No language model is called, so it is free to use. |
 | **Compare** | Ask one question about two to four companies and read their answers side by side, each drawn only from that company's 10-K. |
+| **What changed** | How each company's Risk Factors changed since its previous 10-K: the share of paragraphs that are new or reworded for every company, then one company's new, removed and reworded paragraphs, with reworded wording marked word by word. No language model is called. |
+| **About the data** | What a 10-K and its Risk Factors section are, every company with its sector, filing date and a link to the 10-K, how answers are made, how to read the scores, and the app's limits. |
 | **Monitoring** | Questions per day, refusals, response times and low-confidence searches from the question log. |
 
-**Search settings** (sidebar on Ask and Compare): which companies to search, how many
+**Search settings** (sidebar on Ask and Compare): which sectors and companies to search, how many
 passages the answer may use, re-ranking on or off, and short or detailed answers. The same
 settings are available to API clients as the optional `settings` field of `POST /ask`.
 
@@ -83,7 +97,8 @@ flowchart LR
 
 ## Results
 
-Measured on 50 questions against the filings of November 2026: 40 with a known answer, each
+Measured on 50 questions about the first ten companies, against the filings of November 2026
+(the other 20 companies were added later and are not in the benchmark): 40 with a known answer, each
 checked word-for-word against the filing, and 10 that the filings do not answer. A to C
 change one setting at a time; the last two rows each change one setting from C.
 
@@ -109,7 +124,7 @@ cited answer (over the last 30 days of its question log, before re-ranking was a
 
 ```
 src/        Data pipeline, retrieval, answer generation, evaluation, API and monitoring
-app/        Streamlit app: Ask, Risk Explorer, Compare and Monitoring pages
+app/        Streamlit app: Ask, Risk Explorer, Compare, What changed, About and Monitoring
 eval/       Benchmark questions and experiment settings
 checks/     Automated checks of the live app
 tests/      Unit tests

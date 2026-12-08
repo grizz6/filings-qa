@@ -192,6 +192,22 @@ def query(text: str, index_name: str, tickers: list[str] | None, k: int) -> list
         conn.close()
 
 
+OVERVIEW_SQL = """SELECT ticker, max(filing_date) AS filing_date, max(source_url) AS source_url,
+        count(*) AS passages
+    FROM chunks WHERE index_name = %s GROUP BY ticker"""
+
+
+def company_overview(index_name: str = "main") -> list[tuple]:
+    """(ticker, filing_date, source_url, passages) for every company in the index."""
+    conn = connect(db_url())
+    try:
+        with conn.cursor() as cur:
+            cur.execute(OVERVIEW_SQL, (index_name,))
+            return cur.fetchall()
+    finally:
+        conn.close()
+
+
 def best_per_company(texts: list[str], index_name: str = "main") -> list[list[tuple]]:
     """For each text, every company's best-matching chunk (one connection, one query each)."""
     model = load_embedder(load_config()["retrieval"]["embedding_model"])

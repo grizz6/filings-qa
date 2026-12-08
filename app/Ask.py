@@ -19,6 +19,7 @@ from client import (
 from src.highlight import supporting_sentence
 
 MUTED_BAR = "#a3a8b8"  # passages the answer did not cite
+MAX_HISTORY = 6  # recent questions kept in the sidebar
 
 # Example chips: short label -> the question it fills in.
 EXAMPLES = {
@@ -41,8 +42,15 @@ st.write(
     "cite the passages they use."
 )
 
+
+@st.cache_data(ttl=300, show_spinner=False)
+def setup_check() -> list[str]:
+    """Missing secrets, checked at most every five minutes instead of on every click."""
+    return setup_problems()
+
+
 try:
-    missing = setup_problems()
+    missing = setup_check()
 except ApiError as exc:
     st.warning(str(exc))
     missing = []
@@ -54,6 +62,14 @@ if missing:
     )
 
 st.session_state.setdefault("question", "")
+st.session_state.setdefault("history", [])
+
+# A shared link (?q=...) fills in its question and answers it once per visit.
+linked = st.query_params.get("q", "").strip()[: cfg["app"]["max_question_chars"]]
+answer_link = bool(linked) and st.session_state.get("answered_link") != linked
+if answer_link:
+    st.session_state.question = linked
+    st.session_state.answered_link = linked
 
 
 def use_example():
@@ -73,10 +89,10 @@ with st.form("ask", border=False):
 st.pills("Try", list(EXAMPLES), key="example", on_change=use_example)
 st.caption(
     f"Covers {n_companies} companies in {n_sectors} sectors, from Apple to Visa. Narrow the "
-    "search by sector or company in the sidebar."
+    "search by sector or company in the sidebar. New to 10-K filings? See About the data."
 )
 
-if submitted and question.strip():
+if (submitted and question.strip()) or answer_link:
     with st.spinner("Searching the filings and writing a cited answer…"):
         try:
             result = call("POST", "/ask", json={"question": question, "settings": settings})
@@ -84,7 +100,27 @@ if submitted and question.strip():
             st.warning(str(exc))
             st.stop()
     # Kept so the answer stays on screen when the visitor uses its controls.
-    st.session_state.last_answer = {"question": question, "result": result, "settings": settings}
+    entry = {"question": question, "result": result, "settings": settings}
+    st.session_state.last_answer = entry
+    history = [h for h in st.session_state.history if h["question"] != question]
+    st.session_state.history = [entry, *history][:MAX_HISTORY]
+    st.query_params["q"] = question  # the address now links to this question
+    st.session_state.answered_link = question
+
+
+def reopen(i: int):
+    entry = st.session_state.history[i]
+    st.session_state.last_answer = entry
+    st.session_state.question = entry["question"]
+    st.query_params["q"] = entry["question"]
+    st.session_state.answered_link = entry["question"]
+
+
+if st.session_state.history:
+    with st.sidebar:
+        st.header("Recent questions")
+        for i, h in enumerate(st.session_state.history):
+            st.button(h["question"], key=f"recent{i}", on_click=reopen, args=(i,), type="tertiary")
 
 last = st.session_state.get("last_answer")
 if last:
@@ -104,7 +140,10 @@ if last:
         else:
             st.markdown(safe_markdown(result["answer"]))
         meta, download = st.columns([3, 2], vertical_alignment="center")
-        meta.caption(f"Answered in {result['latency_ms'] / 1000:.1f} s by {cfg['llm']['model']}")
+        meta.caption(
+            f"Answered in {result['latency_ms'] / 1000:.1f} s by {cfg['llm']['model']}. "
+            "To share it, copy the page address."
+        )
         download.download_button(
             "Download answer",
             answer_markdown(last["question"], result, last["settings"], cfg["llm"]["model"]),
