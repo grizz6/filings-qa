@@ -6,6 +6,12 @@ Run by .github/workflows/live-check.yml (on demand and weekly).
   QUESTIONS  optional batch, separated by "|": each must get a cited answer or a clear
              "Not found in the filings." (both are correct behaviour); errors fail the run
 Prints what the page shows for each question and a summary table.
+
+A finished answer counts as cited only when the page shows a passage it used. Before the
+Ask redesign that was the source line "open the 10-K". Sources now live in a tab, and the
+link reads "Open the 10-K" inside the first passage, so the check also accepts a Sources
+tab with a positive count together with the citation caption or a named passage.
+"Sources (0)" and "The answer cites no passage." are an answer that cited nothing.
 """
 
 from __future__ import annotations
@@ -14,8 +20,6 @@ import os
 import re
 import sys
 import time
-
-from playwright.sync_api import sync_playwright
 
 APP_URL = os.environ.get("APP_URL") or "https://filings.streamlit.app"
 QUESTION = os.environ.get("QUESTION") or "What does Tesla say about supply chain risk?"
@@ -90,6 +94,43 @@ def describe_frames(page) -> str:
     return "\n".join(parts) or "- (no frames)"
 
 
+# "Sources (3)" is the tab the redesign renders from the number of citations. The caption
+# and the "[2] Pfizer (PFE_1A_0002)" label are written only for a passage the answer cited.
+_SOURCE_COUNT = re.compile(r"Sources \(([1-9]\d*)\)")
+_PASSAGE_LABEL = re.compile(r"\[\d+\] .+ \([A-Z]+_[A-Za-z0-9_]+\)")
+_FILING_LINK = re.compile(r"open the 10-k", re.IGNORECASE)
+_CITE_CAPTION = "the whole passage is what it cites"
+_UNCITED = "The answer cites no passage."
+
+
+def has_citation(shown: str) -> bool:
+    """True when the visible page shows a passage the answer cites."""
+    if _SOURCE_COUNT.search(shown) and (
+        _CITE_CAPTION in shown or _FILING_LINK.search(shown) or _PASSAGE_LABEL.search(shown)
+    ):
+        return True
+    # The pre-redesign source list was a line ending in "open the 10-K", with no Sources tab.
+    if _UNCITED in shown or re.search(r"Sources \(0\)", shown):
+        return False
+    return _FILING_LINK.search(shown) is not None
+
+
+def classify(shown: str) -> str:
+    """What the page shows: a cited answer, a refusal, or anything else (a failure)."""
+    if "Answered in" in shown and has_citation(shown):
+        return "answered"
+    if "Not found in the filings" in shown:
+        return "not found"
+    return "problem"
+
+
+def _page_text(frame) -> str:
+    try:
+        return frame.locator("body").inner_text().split("Your question", 1)[-1]
+    except Exception:  # the frame navigated while the answer was rendering
+        return ""
+
+
 def ask(page, question: str) -> tuple[str, str]:
     """Ask one question in a fresh session; return (outcome, text the app shows)."""
     page.goto(APP_URL, wait_until="domcontentloaded", timeout=120_000)
@@ -99,19 +140,18 @@ def ask(page, question: str) -> tuple[str, str]:
     deadline = time.time() + ANSWER_SECONDS
     shown = ""
     while time.time() < deadline:
-        shown = frame.locator("body").inner_text().split("Your question", 1)[-1]
+        shown = _page_text(frame) or shown
         if "Answered in" in shown or DONE.search(shown):
             break
         page.wait_for_timeout(2000)
     page.wait_for_timeout(1000)
-    if "Answered in" in shown and "open the 10-K" in shown:
-        return "answered", shown.strip()
-    if "Not found in the filings" in shown:
-        return "not found", shown.strip()
-    return "problem", shown.strip()
+    shown = _page_text(frame) or shown
+    return classify(shown), shown.strip()
 
 
 def main() -> None:
+    from playwright.sync_api import sync_playwright
+
     batch = [q.strip() for q in os.environ.get("QUESTIONS", "").split("|") if q.strip()]
     questions = batch or [QUESTION]
     results = []

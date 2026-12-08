@@ -1,8 +1,6 @@
 import pytest
 
-pytest.importorskip("playwright")
-
-from checks import live_check  # noqa: E402
+from checks import live_check
 
 ANSWER = (
     "While Nike uses hedging activities to reduce volatility, these measures also limit the "
@@ -32,6 +30,87 @@ def test_answer_text_does_not_end_the_wait_early():
 )
 def test_every_final_app_message_ends_the_wait(message):
     assert live_check.DONE.search(message)
+
+
+# Shapes taken from the pages the December 7 checks actually read.
+CITED_REDESIGN = """
+What risks does Pfizer see from patent expirations?
+Pfizer anticipates a revenue reduction as products lose exclusivity [2][4].
+Answered in 7.4 s by gemini-3.1-flash-lite
+Download answer
+Sources (3)
+Relevance
+All passages (8)
+The highlighted sentence is the one that best matches what the answer says;
+the whole passage is what it cites.
+[2] Pfizer (PFE_1A_0002)
+impact of competitive product launches
+"""
+
+CITED_OLD_LAYOUT = """
+Component shortages could delay production [1].
+Sources
+[1] TSLA · TSLA_1A_0002 · open the 10-K
+Answered in 2.3 s · model m
+"""
+
+UNCITED = """
+The filing says to open the 10-K for details, but this answer never cites one.
+Answered in 7.4 s by gemini-3.1-flash-lite
+Sources (0)
+Relevance
+All passages (8)
+The answer cites no passage.
+"""
+
+REFUSAL = """
+Who is the CEO of Microsoft?
+Not found in the filings. Risk Factors sections describe risks; they do not
+give figures such as revenue, or names such as the CEO's.
+Answered in 4.3 s by gemini-3.1-flash-lite
+Sources (0)
+The answer cites no passage.
+"""
+
+
+def test_redesign_counts_a_sources_tab_as_a_cited_answer():
+    # The failing runs showed Sources (N), the cite caption and a named passage, and not
+    # the lowercase "open the 10-K" line the old check required.
+    assert "open the 10-K" not in CITED_REDESIGN
+    assert live_check.classify(CITED_REDESIGN) == "answered"
+
+
+def test_old_source_line_still_counts_as_cited():
+    assert live_check.classify(CITED_OLD_LAYOUT) == "answered"
+
+
+def test_an_answer_that_cites_nothing_is_a_problem_even_if_it_mentions_the_link():
+    assert "open the 10-K" in UNCITED
+    assert live_check.classify(UNCITED) == "problem"
+
+
+def test_a_source_count_alone_is_not_a_citation():
+    shown = "Answered in 3.0 s by m\nSources (3)\nRelevance\nAll passages (8)\n"
+    assert live_check.classify(shown) == "problem"
+
+
+def test_a_refusal_is_not_found_even_though_it_cites_no_passage():
+    assert live_check.classify(REFUSAL) == "not found"
+
+
+def test_a_capitalized_filing_link_counts():
+    # The redesign writes "Open the 10-K". The old check looked for "open the 10-K" only.
+    shown = (
+        "Component shortages could delay production [1].\nAnswered in 4.7 s by m\nOpen the 10-K\n"
+    )
+    assert live_check.classify(shown) == "answered"
+
+
+def test_a_page_still_searching_or_an_api_error_is_a_problem():
+    spinner = "Searching the filings and writing a cited answer…\nQuestions are logged."
+    assert live_check.classify(spinner) == "problem"
+    unavailable = "The language model is unavailable right now. Try again in a minute."
+    assert live_check.classify(unavailable) == "problem"
 
 
 class FakeLocator:
