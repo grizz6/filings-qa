@@ -144,7 +144,7 @@ def test_ask_shows_api_errors_as_warning(api):
 
 def test_monitoring_page_shows_kpis_charts_and_recent_questions(api):
     api["/stats"] = (200, STATS)
-    at = page("pages/4_Monitoring.py")
+    at = page("pages/5_Monitoring.py")
     metrics = {m.label: m.value for m in at.metric}
     assert metrics == {
         "Questions": "3",
@@ -162,14 +162,14 @@ def test_monitoring_page_with_no_questions_yet(api):
              "low_confidence_rate": None, "latency_p50_ms": None, "latency_p95_ms": None,
              "recent": []}  # fmt: skip
     api["/stats"] = (200, {**STATS, **empty})
-    at = page("pages/4_Monitoring.py")
+    at = page("pages/5_Monitoring.py")
     assert "No questions in this period yet" in at.info[0].value
     assert {m.label: m.value for m in at.metric}["Refusal rate"] == "–"
 
 
 def test_monitoring_page_when_api_is_down(api):
     api["/stats"] = requests.ConnectionError("refused")
-    at = page("pages/4_Monitoring.py")
+    at = page("pages/5_Monitoring.py")
     assert "not reachable" in at.warning[0].value
 
 
@@ -483,3 +483,49 @@ def test_risk_explorer_sector_filter_narrows_the_columns(api, fresh_cache):
     at.run()
     assert not at.exception, at.exception
     assert at.selectbox[1].options == ["Nike (NKE)"]
+
+
+CHANGES = {
+    "companies": {"TSLA": "Tesla", "NKE": "Nike"},
+    "sectors": {"Autos": ["TSLA"], "Consumer & retail": ["NKE"]},
+    "summary": [
+        {"ticker": "TSLA", "new": 2, "removed": 1, "reworded": 3, "unchanged": 5,
+         "share_changed": 0.5, "filing_date": "2026-01-29", "previous_filing_date": "2025-01-30"},
+        {"ticker": "NKE", "new": 0, "removed": 0, "reworded": 1, "unchanged": 9,
+         "share_changed": 0.1, "filing_date": "2026-07-15", "previous_filing_date": "2025-07-17"},
+    ],
+}  # fmt: skip
+TSLA_ITEMS = {"ticker": "TSLA", "company": "Tesla", "items": [
+    {"kind": "new", "position": 3, "text": "New rules on $AI could limit us.", "previous_text": "",
+     "similarity": 0.1},
+    {"kind": "reworded", "position": 1, "text": "Tariffs could raise costs and disrupt supply.",
+     "previous_text": "Tariffs could raise costs.", "similarity": 0.7},
+]}  # fmt: skip
+
+
+def test_what_changed_shows_summary_and_one_companys_changes(api, fresh_cache):
+    api["/changes"] = (200, CHANGES)
+    api["/changes/TSLA"] = (200, TSLA_ITEMS)
+    at = page("pages/4_What_Changed.py")
+    assert at.title[0].value == "What changed this year"
+    assert at.selectbox[0].value == "Tesla (TSLA)"  # most changed first
+    assert {m.label: m.value for m in at.metric}["New paragraphs"] == "2"
+    assert [t.label for t in at.tabs] == ["New (1)", "Removed (0)", "Reworded (1)"]
+    text = " ".join(m.value for m in at.markdown)
+    assert "New rules on \\$AI could limit us." in text  # escaped, so no LaTeX
+    assert "Tariffs could raise :red[~~costs.~~] :green[costs and disrupt supply.]" in text
+
+
+def test_what_changed_sector_filter_and_unavailable_data(api, fresh_cache):
+    api["/changes"] = (200, CHANGES)
+    api["/changes/NKE"] = (200, {"ticker": "NKE", "company": "Nike", "items": []})
+    api["/changes/TSLA"] = (200, TSLA_ITEMS)
+    at = page("pages/4_What_Changed.py")
+    at.multiselect[0].select("Consumer & retail")
+    at.run()
+    assert at.selectbox[0].options == ["Nike (NKE)"]
+    import streamlit as st
+
+    st.cache_data.clear()
+    api["/changes"] = (503, {"detail": "Year-over-year changes are unavailable right now."})
+    assert "unavailable" in page("pages/4_What_Changed.py").warning[0].value

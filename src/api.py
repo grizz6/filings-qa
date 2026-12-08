@@ -7,6 +7,8 @@
                  src/settings.py)
   GET  /risk-map  risk topics x companies: best passage and similarity per cell (no LLM)
   POST /risk-map  same, with extra topics {"topics": {"name": "description"}}
+  GET  /changes   how much each company's Risk Factors changed since its previous 10-K
+  GET  /changes/{ticker}  that company's new, removed and reworded paragraphs
   GET  /stats    monitoring summary of the question log (?days=14)
 
 Every question is logged (src/monitor.py). A daily cap protects the free Gemini quota.
@@ -59,7 +61,9 @@ def _default_log():
         return monitor.MemoryLog()
 
 
-def create_app(answer_fn=None, log=None, cfg: dict | None = None, best_fn=None) -> FastAPI:
+def create_app(
+    answer_fn=None, log=None, cfg: dict | None = None, best_fn=None, changes_store=None
+) -> FastAPI:
     cfg = cfg or load_config()
     app_cfg = cfg["app"]
     if answer_fn is None:
@@ -201,6 +205,41 @@ def create_app(answer_fn=None, log=None, cfg: dict | None = None, best_fn=None) 
     @app.post("/risk-map")
     def post_risk_map(req: RiskMapRequest):
         return topic_map(req.topics)
+
+    def changes():
+        nonlocal changes_store
+        if changes_store is None:
+            from src.changes import PgChanges
+            from src.index import db_url
+
+            changes_store = PgChanges(db_url())
+        return changes_store
+
+    def unavailable(exc: Exception):
+        print(f"WARNING: changes failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+        return HTTPException(503, "Year-over-year changes are unavailable right now. Try again.")
+
+    @app.get("/changes")
+    def changes_summary():
+        try:
+            summary = changes().summary()
+        except Exception as exc:
+            raise unavailable(exc) from None
+        return {
+            "companies": cfg["companies"],
+            "sectors": cfg.get("sectors", {}),
+            "summary": summary,
+        }
+
+    @app.get("/changes/{ticker}")
+    def changes_for(ticker: str):
+        if ticker not in cfg["companies"]:
+            raise HTTPException(404, f"Unknown company: {ticker}.")
+        try:
+            items = changes().company(ticker)
+        except Exception as exc:
+            raise unavailable(exc) from None
+        return {"ticker": ticker, "company": cfg["companies"][ticker], "items": items}
 
     @app.get("/stats")
     def stats(days: int = Query(14, ge=1, le=STATS_MAX_DAYS)):

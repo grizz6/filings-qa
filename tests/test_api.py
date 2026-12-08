@@ -269,3 +269,38 @@ def test_risk_map_rejects_bad_topics_and_hides_failures(log):
     assert c.post("/risk-map", json={"topics": {"X": "y" * 201}}).status_code == 422
     r = c.get("/risk-map")
     assert r.status_code == 503 and "hunter2" not in r.text
+
+
+class FakeChanges:
+    def summary(self):
+        return [{"ticker": "TSLA", "new": 2, "removed": 1, "reworded": 3, "unchanged": 4,
+                 "share_changed": 0.556, "filing_date": "2026-01-29",
+                 "previous_filing_date": "2025-01-30"}]  # fmt: skip
+
+    def company(self, ticker):
+        return [{"kind": "new", "position": 0, "text": "AI rules.", "previous_text": "",
+                 "similarity": 0.1}]  # fmt: skip
+
+
+def test_changes_endpoints_return_summary_and_company_items(log):
+    c = TestClient(api.create_app(answer_fn=fake_answer, log=log, cfg=CFG,
+                                  changes_store=FakeChanges()))  # fmt: skip
+    body = c.get("/changes").json()
+    assert body["summary"][0]["ticker"] == "TSLA" and body["companies"] == CFG["companies"]
+    one = c.get("/changes/TSLA").json()
+    assert one["company"] == "Tesla" and one["items"][0]["kind"] == "new"
+    assert c.get("/changes/ZZZ").status_code == 404
+
+
+def test_changes_failures_are_503_without_details(log):
+    class Broken:
+        def summary(self):
+            raise RuntimeError("password=hunter2")
+
+        company = summary
+
+    c = TestClient(api.create_app(answer_fn=fake_answer, log=log, cfg=CFG,
+                                  changes_store=Broken()))  # fmt: skip
+    for path in ("/changes", "/changes/TSLA"):
+        r = c.get(path)
+        assert r.status_code == 503 and "hunter2" not in r.text
