@@ -172,3 +172,23 @@ def test_best_per_company_runs_one_query_per_text_on_one_connection(monkeypatch)
     assert [params for _, _, params in calls] == [([0.0], "main", [0.0]), ([1.0], "main", [1.0])]
     assert "DISTINCT ON (ticker)" in calls[0][1]
     assert closed == [True]
+
+
+def test_company_overview_groups_chunks_by_company(monkeypatch):
+    calls = []
+
+    class Cur(FakeCursor):
+        def fetchall(self):
+            return [("TSLA", "2026-01-29", "u", 36)]
+
+    class Conn(FakeConn):
+        def cursor(self):
+            return Cur(calls)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(index, "db_url", lambda: "postgresql://x")
+    monkeypatch.setattr(index, "connect", lambda url: Conn())
+    assert index.company_overview("main") == [("TSLA", "2026-01-29", "u", 36)]
+    assert "GROUP BY ticker" in calls[0][1] and calls[0][2] == ("main",)

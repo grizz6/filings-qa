@@ -26,7 +26,7 @@ def _snippet(text: str) -> str:
 
 
 def build(topics: dict[str, str], cfg: dict, best_fn) -> dict:
-    """{topics, descriptions, companies, cells}: one cell per topic and company.
+    """{topics, descriptions, companies, sectors, cells}: one cell per topic and company.
 
     best_fn(texts) returns, for each text, rows of (id, ticker, text, source_url, score).
     """
@@ -48,7 +48,13 @@ def build(topics: dict[str, str], cfg: dict, best_fn) -> dict:
                     "source_url": source_url,
                 }
             )
-    return {"topics": names, "descriptions": topics, "companies": companies, "cells": cells}
+    return {
+        "topics": names,
+        "descriptions": topics,
+        "companies": companies,
+        "sectors": cfg.get("sectors", {}),
+        "cells": cells,
+    }
 
 
 def cached_build(topics: dict[str, str], cfg: dict, best_fn, now=time.time) -> dict:

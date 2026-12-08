@@ -122,6 +122,7 @@ def setup_problems() -> list[str]:
 
 def setting_defaults(cfg: dict) -> dict:
     return {
+        "sectors": [],
         "companies": [],
         "passages": cfg["retrieval"]["top_k"],
         "rerank": bool(cfg["retrieval"].get("rerank_model")),
@@ -132,8 +133,9 @@ def setting_defaults(cfg: dict) -> dict:
 def search_settings_sidebar(cfg: dict, choose_companies: bool = True) -> dict:
     """Sidebar controls for the search settings; returns them for POST /ask.
 
-    choose_companies=False leaves out the company picker (pages that pick companies
-    themselves); the returned companies are then None.
+    choose_companies=False leaves out the sector and company pickers (pages that pick
+    companies themselves); the returned sectors and companies are then None. The company
+    picker only offers companies in the chosen sectors.
 
     Streamlit drops a widget's value when a page without that widget runs, so each value is
     also kept under its own key and restored, and the choices follow the visitor across pages.
@@ -143,8 +145,14 @@ def search_settings_sidebar(cfg: dict, choose_companies: bool = True) -> dict:
     from src.settings import MAX_PASSAGES
 
     defaults = setting_defaults(cfg)
+    names = cfg["companies"]
+    sectors = cfg.get("sectors", {})
     for name, value in defaults.items():
         st.session_state.setdefault(f"keep_{name}", value)
+    offered = [t for s in st.session_state.keep_sectors for t in sectors[s]] or list(names)
+    # A company left outside newly chosen sectors is dropped, so the picker stays valid.
+    st.session_state.keep_companies = [t for t in st.session_state.keep_companies if t in offered]
+    for name in defaults:
         st.session_state[f"setting_{name}"] = st.session_state[f"keep_{name}"]
 
     def keep(name):
@@ -154,14 +162,22 @@ def search_settings_sidebar(cfg: dict, choose_companies: bool = True) -> dict:
         for name, value in defaults.items():
             st.session_state[f"keep_{name}"] = st.session_state[f"setting_{name}"] = value
 
-    names = cfg["companies"]
     can_rerank = defaults["rerank"]
     with st.sidebar:
         st.header("Search settings")
         if choose_companies:
             st.multiselect(
+                "Sectors",
+                list(sectors),
+                key="setting_sectors",
+                on_change=keep,
+                args=("sectors",),
+                placeholder="All sectors",
+                help="Search only companies in these sectors.",
+            )
+            st.multiselect(
                 "Companies to search",
-                list(names),
+                offered,
                 format_func=lambda t: f"{names[t]} ({t})",
                 key="setting_companies",
                 on_change=keep,
@@ -198,7 +214,11 @@ def search_settings_sidebar(cfg: dict, choose_companies: bool = True) -> dict:
         st.button("Reset to defaults", on_click=reset)
 
     chosen = {name: st.session_state[f"keep_{name}"] for name in defaults}
-    return {**chosen, "companies": (choose_companies and chosen["companies"]) or None}
+    return {
+        **chosen,
+        "sectors": (choose_companies and chosen["sectors"]) or None,
+        "companies": (choose_companies and chosen["companies"]) or None,
+    }
 
 
 MARKDOWN_SPECIAL = "\\`*_[]<>#|$~"

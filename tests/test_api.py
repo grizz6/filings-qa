@@ -8,6 +8,7 @@ from src.llm import LLMError
 
 CFG = {
     "companies": {"TSLA": "Tesla", "NKE": "Nike"},
+    "sectors": {"Autos": ["TSLA"], "Consumer & retail": ["NKE"]},
     "risk_topics": {"Cyber": "cyber attacks"},
     "llm": {"model": "test-model"},
     "retrieval": {"top_k": 8},
@@ -222,8 +223,8 @@ def test_ask_passes_the_chosen_settings_to_the_answer(log):
         return fake_answer(question)
 
     body = {"question": "How are supply risks described?",
-            "settings": {"companies": ["TSLA"], "passages": 4, "rerank": False,
-                         "detail": "detailed"}}  # fmt: skip
+            "settings": {"companies": ["TSLA"], "sectors": ["Autos"], "passages": 4,
+                         "rerank": False, "detail": "detailed"}}  # fmt: skip
     assert client(log, answer_fn=answer_fn).post("/ask", json=body).status_code == 200
     assert seen["settings"].model_dump() == body["settings"]
 
@@ -232,6 +233,8 @@ def test_ask_rejects_unknown_companies_and_bad_settings(log):
     c = client(log)
     r = c.post("/ask", json={"question": "Supply risk?", "settings": {"companies": ["ZZZ"]}})
     assert r.status_code == 422 and "ZZZ" in r.json()["detail"]
+    r = c.post("/ask", json={"question": "Supply risk?", "settings": {"sectors": ["Mining"]}})
+    assert r.status_code == 422 and "Mining" in r.json()["detail"]
     r = c.post("/ask", json={"question": "Supply risk?", "settings": {"passages": 50}})
     assert r.status_code == 422
     assert log.rows == []  # rejected before any work or logging
@@ -266,3 +269,56 @@ def test_risk_map_rejects_bad_topics_and_hides_failures(log):
     assert c.post("/risk-map", json={"topics": {"X": "y" * 201}}).status_code == 422
     r = c.get("/risk-map")
     assert r.status_code == 503 and "hunter2" not in r.text
+
+
+class FakeChanges:
+    def summary(self):
+        return [{"ticker": "TSLA", "new": 2, "removed": 1, "reworded": 3, "unchanged": 4,
+                 "share_changed": 0.556, "filing_date": "2026-01-29",
+                 "previous_filing_date": "2025-01-30"}]  # fmt: skip
+
+    def company(self, ticker):
+        return [{"kind": "new", "position": 0, "text": "AI rules.", "previous_text": "",
+                 "similarity": 0.1}]  # fmt: skip
+
+
+def test_changes_endpoints_return_summary_and_company_items(log):
+    c = TestClient(api.create_app(answer_fn=fake_answer, log=log, cfg=CFG,
+                                  changes_store=FakeChanges()))  # fmt: skip
+    body = c.get("/changes").json()
+    assert body["summary"][0]["ticker"] == "TSLA" and body["companies"] == CFG["companies"]
+    one = c.get("/changes/TSLA").json()
+    assert one["company"] == "Tesla" and one["items"][0]["kind"] == "new"
+    assert c.get("/changes/ZZZ").status_code == 404
+
+
+def test_changes_failures_are_503_without_details(log):
+    class Broken:
+        def summary(self):
+            raise RuntimeError("password=hunter2")
+
+        company = summary
+
+    c = TestClient(api.create_app(answer_fn=fake_answer, log=log, cfg=CFG,
+                                  changes_store=Broken()))  # fmt: skip
+    for path in ("/changes", "/changes/TSLA"):
+        r = c.get(path)
+        assert r.status_code == 503 and "hunter2" not in r.text
+
+
+def test_companies_lists_sector_filing_and_passages(log):
+    overview = lambda: [("TSLA", "2026-01-29", "https://sec/t", 36)]  # noqa: E731
+    c = TestClient(api.create_app(answer_fn=fake_answer, log=log, cfg=CFG, overview_fn=overview))
+    rows = {r["ticker"]: r for r in c.get("/companies").json()}
+    assert rows["TSLA"] == {"ticker": "TSLA", "name": "Tesla", "sector": "Autos",
+                            "filing_date": "2026-01-29", "source_url": "https://sec/t",
+                            "passages": 36}  # fmt: skip
+    assert rows["NKE"]["filing_date"] is None and rows["NKE"]["passages"] == 0
+
+
+def test_companies_still_lists_names_when_the_database_is_down(log):
+    def broken():
+        raise RuntimeError("down")
+
+    c = TestClient(api.create_app(answer_fn=fake_answer, log=log, cfg=CFG, overview_fn=broken))
+    assert [r["ticker"] for r in c.get("/companies").json()] == ["TSLA", "NKE"]

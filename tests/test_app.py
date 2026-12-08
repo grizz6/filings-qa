@@ -101,7 +101,7 @@ def test_ask_page_renders_examples_and_companies(api):
     at = page("Ask.py")
     assert at.title[0].value == "Filings Q&A"
     assert len(at.button_group[0].options) == 4  # example chips
-    assert any(c.value.startswith("Covers Apple, Microsoft") for c in at.caption)
+    assert any(c.value.startswith("Covers 30 companies in 8 sectors") for c in at.caption)
 
 
 def test_example_chip_fills_the_question_and_can_be_chosen_again(api):
@@ -123,7 +123,8 @@ def test_ask_shows_cited_answer_and_sources(api):
     assert (method, path) == ("POST", "/ask")
     assert kwargs["json"] == {
         "question": "What does Tesla say about supply chain risk?",
-        "settings": {"companies": None, "passages": client.load_config()["retrieval"]["top_k"],
+        "settings": {"sectors": None, "companies": None,
+                     "passages": client.load_config()["retrieval"]["top_k"],
                      "rerank": True, "detail": "short"},
     }  # fmt: skip
 
@@ -143,7 +144,7 @@ def test_ask_shows_api_errors_as_warning(api):
 
 def test_monitoring_page_shows_kpis_charts_and_recent_questions(api):
     api["/stats"] = (200, STATS)
-    at = page("pages/4_Monitoring.py")
+    at = page("pages/6_Monitoring.py")
     metrics = {m.label: m.value for m in at.metric}
     assert metrics == {
         "Questions": "3",
@@ -161,14 +162,14 @@ def test_monitoring_page_with_no_questions_yet(api):
              "low_confidence_rate": None, "latency_p50_ms": None, "latency_p95_ms": None,
              "recent": []}  # fmt: skip
     api["/stats"] = (200, {**STATS, **empty})
-    at = page("pages/4_Monitoring.py")
+    at = page("pages/6_Monitoring.py")
     assert "No questions in this period yet" in at.info[0].value
     assert {m.label: m.value for m in at.metric}["Refusal rate"] == "–"
 
 
 def test_monitoring_page_when_api_is_down(api):
     api["/stats"] = requests.ConnectionError("refused")
-    at = page("pages/4_Monitoring.py")
+    at = page("pages/6_Monitoring.py")
     assert "not reachable" in at.warning[0].value
 
 
@@ -238,7 +239,7 @@ def test_setup_problems_name_missing_secrets(api):
     assert client.setup_problems() == []
 
 
-def test_ask_page_explains_missing_secrets(api):
+def test_ask_page_explains_missing_secrets(api, fresh_cache):
     api["/health"] = (200, {"status": "ok", "model": "m", "top_k": 8,
                             "llm_key_configured": False, "db_configured": False})  # fmt: skip
     at = page("Ask.py")
@@ -246,7 +247,7 @@ def test_ask_page_explains_missing_secrets(api):
     assert "Secrets" in at.error[0].value
 
 
-def test_ask_page_has_no_setup_error_when_configured(api):
+def test_ask_page_has_no_setup_error_when_configured(api, fresh_cache):
     at = page("Ask.py")  # the api fixture's default /health reports both secrets set
     assert len(at.error) == 0
 
@@ -298,14 +299,15 @@ def test_no_warmup_when_a_separate_api_serves_requests(monkeypatch):
 def test_sidebar_settings_are_sent_with_the_question(api):
     api["/ask"] = (200, ANSWER)
     at = page("Ask.py")
-    at.sidebar.multiselect[0].select("NKE")
+    at.sidebar.multiselect[1].select("NKE")
     at.sidebar.slider[0].set_value(4)
     at.sidebar.toggle[0].set_value(False)
     at.sidebar.radio[0].set_value("detailed")
     at.run()
     ask(at, "How are tariffs described?")
     sent = api["_seen"][-1][2]["json"]["settings"]
-    assert sent == {"companies": ["NKE"], "passages": 4, "rerank": False, "detail": "detailed"}
+    assert sent == {"sectors": None, "companies": ["NKE"], "passages": 4, "rerank": False,
+                    "detail": "detailed"}  # fmt: skip
 
 
 def test_sidebar_reset_restores_the_defaults(api):
@@ -456,3 +458,145 @@ def test_answer_markdown_records_answer_sources_and_settings():
 def test_filing_text_cannot_turn_into_markdown_or_latex():
     out = client.highlighted_passage("Costs of $5 *million* [see] # note", "Costs of $5")
     assert out == ":blue-background[Costs of \\$5] \\*million\\* \\[see\\] \\# note"
+
+
+def test_sector_picker_narrows_the_companies_and_is_sent(api):
+    api["/ask"] = (200, ANSWER)
+    at = page("Ask.py")
+    at.sidebar.multiselect[1].select("TSLA")  # a company first, then a sector without it
+    at.run()
+    at.sidebar.multiselect[0].select("Energy")
+    at.run()
+    assert at.sidebar.multiselect[1].options == ["Exxon Mobil (XOM)", "Chevron (CVX)"]
+    assert at.sidebar.multiselect[1].value == []  # Tesla is not in Energy, so it is dropped
+    ask(at, "Who mentions oil prices?")
+    sent = api["_seen"][-1][2]["json"]["settings"]
+    assert sent["sectors"] == ["Energy"] and sent["companies"] is None
+
+
+def test_risk_explorer_sector_filter_narrows_the_columns(api, fresh_cache):
+    api["/risk-map"] = (200, {**RISK_MAP, "sectors": {"Autos": ["TSLA"],
+                                                       "Consumer & retail": ["NKE"]}})  # fmt: skip
+    at = page("pages/2_Risk_Explorer.py")
+    assert at.selectbox[1].options == ["Tesla (TSLA)", "Nike (NKE)"]
+    next(m for m in at.multiselect if m.label == "Sectors").select("Consumer & retail")
+    at.run()
+    assert not at.exception, at.exception
+    assert at.selectbox[1].options == ["Nike (NKE)"]
+
+
+CHANGES = {
+    "companies": {"TSLA": "Tesla", "NKE": "Nike"},
+    "sectors": {"Autos": ["TSLA"], "Consumer & retail": ["NKE"]},
+    "summary": [
+        {"ticker": "TSLA", "new": 2, "removed": 1, "reworded": 3, "unchanged": 5,
+         "share_changed": 0.5, "filing_date": "2026-01-29", "previous_filing_date": "2025-01-30"},
+        {"ticker": "NKE", "new": 0, "removed": 0, "reworded": 1, "unchanged": 9,
+         "share_changed": 0.1, "filing_date": "2026-07-15", "previous_filing_date": "2025-07-17"},
+    ],
+}  # fmt: skip
+TSLA_ITEMS = {"ticker": "TSLA", "company": "Tesla", "items": [
+    {"kind": "new", "position": 3, "text": "New rules on $AI could limit us.", "previous_text": "",
+     "similarity": 0.1},
+    {"kind": "reworded", "position": 1, "text": "Tariffs could raise costs and disrupt supply.",
+     "previous_text": "Tariffs could raise costs.", "similarity": 0.7},
+]}  # fmt: skip
+
+
+def test_what_changed_shows_summary_and_one_companys_changes(api, fresh_cache):
+    api["/changes"] = (200, CHANGES)
+    api["/changes/TSLA"] = (200, TSLA_ITEMS)
+    at = page("pages/4_What_Changed.py")
+    assert at.title[0].value == "What changed this year"
+    assert at.selectbox[0].value == "Tesla (TSLA)"  # most changed first
+    assert {m.label: m.value for m in at.metric}["New paragraphs"] == "2"
+    assert [t.label for t in at.tabs] == ["New (1)", "Removed (0)", "Reworded (1)"]
+    text = " ".join(m.value for m in at.markdown)
+    assert "New rules on \\$AI could limit us." in text  # escaped, so no LaTeX
+    assert "Tariffs could raise :red[~~costs.~~] :green[costs and disrupt supply.]" in text
+
+
+def test_what_changed_sector_filter_and_unavailable_data(api, fresh_cache):
+    api["/changes"] = (200, CHANGES)
+    api["/changes/NKE"] = (200, {"ticker": "NKE", "company": "Nike", "items": []})
+    api["/changes/TSLA"] = (200, TSLA_ITEMS)
+    at = page("pages/4_What_Changed.py")
+    at.multiselect[0].select("Consumer & retail")
+    at.run()
+    assert at.selectbox[0].options == ["Nike (NKE)"]
+    import streamlit as st
+
+    st.cache_data.clear()
+    api["/changes"] = (503, {"detail": "Year-over-year changes are unavailable right now."})
+    assert "unavailable" in page("pages/4_What_Changed.py").warning[0].value
+
+
+def test_about_page_explains_and_lists_companies_with_links(api, fresh_cache):
+    api["/companies"] = (200, [
+        {"ticker": "TSLA", "name": "Tesla", "sector": "Autos", "filing_date": "2026-01-29",
+         "source_url": "https://sec/t", "passages": 36},
+    ])  # fmt: skip
+    at = page("pages/5_About_the_Data.py")
+    assert [h.value for h in at.subheader] == [
+        "What the app reads",
+        "How an answer is made",
+        "How to read the scores",
+        "Limits",
+    ]
+    table = at.dataframe[0].value
+    assert table.iloc[0]["name"] == "Tesla" and table.iloc[0]["source_url"] == "https://sec/t"
+    text = " ".join(m.value for m in at.markdown)
+    assert "Below 0.40" in text and "best 8 are kept" in text
+
+
+def test_about_page_still_explains_when_the_company_list_fails(api, fresh_cache):
+    api["/companies"] = (503, {"detail": "The API is down."})
+    at = page("pages/5_About_the_Data.py")
+    assert "down" in at.warning[0].value and len(at.subheader) == 4
+
+
+def asks(api):
+    return [kw["json"]["question"] for m, p, kw in api["_seen"] if p == "/ask"]
+
+
+def test_a_shared_link_answers_its_question_once(api):
+    api["/ask"] = (200, ANSWER)
+    at = AppTest.from_file(str(ROOT / "app" / "Ask.py"), default_timeout=30)
+    at.query_params["q"] = "What does Tesla say about supply chain risk?"
+    at.run()
+    assert not at.exception, at.exception
+    assert asks(api) == ["What does Tesla say about supply chain risk?"]
+    assert at.text_input[0].value == "What does Tesla say about supply chain risk?"
+    at.run()  # any later click must not ask again
+    assert len(asks(api)) == 1
+
+
+def test_answering_puts_the_question_in_the_address(api):
+    api["/ask"] = (200, ANSWER)
+    at = ask(page("Ask.py"), "How does Nike describe tariffs?")
+    assert at.query_params["q"] == "How does Nike describe tariffs?"
+
+
+def test_recent_questions_reopen_without_asking_again(api):
+    api["/ask"] = (200, ANSWER)
+    at = ask(page("Ask.py"), "First question?")
+    api["/ask"] = (200, {**ANSWER, "answer": "Second answer [1]."})
+    ask(at, "Second question?")
+    recent = [b for b in at.sidebar.button if b.label in ("First question?", "Second question?")]
+    assert [b.label for b in recent] == ["Second question?", "First question?"]
+    recent[1].click()
+    at.run()
+    assert len(asks(api)) == 2
+    assert any("Component shortages could delay production" in m.value for m in at.markdown)
+    assert at.text_input[0].value == "First question?"
+
+
+def test_what_changed_opens_the_company_in_the_link_and_updates_it(api, fresh_cache):
+    api["/changes"] = (200, CHANGES)
+    api["/changes/NKE"] = (200, {"ticker": "NKE", "company": "Nike", "items": []})
+    at = AppTest.from_file(str(ROOT / "app" / "pages" / "4_What_Changed.py"), default_timeout=30)
+    at.query_params["company"] = "NKE"
+    at.run()
+    assert not at.exception, at.exception
+    assert at.selectbox[0].value == "Nike (NKE)"
+    assert at.query_params["company"] == "NKE"

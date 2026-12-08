@@ -172,3 +172,30 @@ def test_unknown_ticker_raises(tmp_path):
     client = download.SecClient("Jane jane@example.com", session=session, sleep=lambda s: None)
     with pytest.raises(download.DownloadError, match="ZZZZ"):
         download.download_all({"ZZZZ": "Nope"}, client, out_dir=tmp_path)
+
+
+def test_previous_10k_is_the_second_original_10k():
+    f = download.previous_10k(SUBMISSIONS, "AAPL", "Apple", "0000320193", client=None)
+    assert f.accession == "old" and f.filing_date == "2023-11-03"
+
+
+def test_previous_10k_reads_older_blocks_when_recent_has_only_one():
+    recent = {k: v[:4] for k, v in SUBMISSIONS["filings"]["recent"].items()}  # one 10-K only
+    older = {"form": ["424B2", "10-K"], "accessionNumber": ["p", "0000320193-23-000106"],
+             "filingDate": ["2024-01-01", "2023-11-03"], "reportDate": ["", "2023-09-30"],
+             "primaryDocument": ["p.htm", "aapl-20230930.htm"]}  # fmt: skip
+    subs = {
+        "filings": {"recent": recent, "files": [{"name": "CIK0000320193-submissions-001.json"}]}
+    }
+    url = download.OLDER_SUBMISSIONS_URL.format(name="CIK0000320193-submissions-001.json")
+    client = download.SecClient("Test test@example.com",
+                                session=FakeSession({url: [FakeResponse(payload=older)]}),
+                                sleep=lambda s: None)  # fmt: skip
+    f = download.previous_10k(subs, "AAPL", "Apple", "0000320193", client)
+    assert f.accession == "0000320193-23-000106"
+
+
+def test_previous_10k_missing_raises():
+    recent = {k: v[:4] for k, v in SUBMISSIONS["filings"]["recent"].items()}
+    with pytest.raises(download.DownloadError, match="No earlier 10-K"):
+        download.previous_10k({"filings": {"recent": recent}}, "AAPL", "Apple", "1", None)

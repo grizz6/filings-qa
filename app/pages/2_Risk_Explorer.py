@@ -58,43 +58,50 @@ except ApiError as exc:
     st.stop()
 
 companies = data["companies"]
+sectors = data.get("sectors") or {"All companies": list(companies)}
 cells = pd.DataFrame(data["cells"])
 if cells.empty:
     st.info("The search index is empty, so there is nothing to map yet.")
     st.stop()
 cells["company"] = cells["ticker"].map(lambda t: f"{companies[t]} ({t})")
 
-controls = st.columns([5, 3, 1.6], vertical_alignment="bottom")
+controls = st.columns([4, 2.4, 2.6, 1.6], vertical_alignment="bottom")
 shown = controls[0].multiselect("Topics", data["topics"], default=data["topics"])
+chosen_sectors = controls[1].multiselect("Sectors", list(sectors), placeholder="All sectors")
 color_by = (
-    controls[1].segmented_control(
+    controls[2].segmented_control(
         "Colour by",
-        ["Similarity", "Relative within topic"],
-        default="Similarity",
+        ["Score", "Relative"],
+        default="Score",
         help="Relative: 1 is the company that discusses the topic most, 0 the one that does least.",
     )
-    or "Similarity"
+    or "Score"
 )
-with controls[2].popover("Add a topic", icon=":material/add:", width="stretch"):
+with controls[3].popover("Add a topic", icon=":material/add:", width="stretch"):
     add_topic_form()
 if not shown:
     st.info("Pick at least one topic.")
     st.stop()
 
-view = cells[cells["topic"].isin(shown)].copy()
+# Columns run sector by sector, in config order; the sector filter narrows them.
+tickers = [t for sector in (chosen_sectors or sectors) for t in sectors[sector]]
+view = cells[cells["topic"].isin(shown) & cells["ticker"].isin(tickers)].copy()
 low = view.groupby("topic")["score"].transform("min")
 high = view.groupby("topic")["score"].transform("max")
 view["relative"] = ((view["score"] - low) / (high - low).where(high > low, 1)).round(3)
-field, title = ("score", "similarity") if color_by == "Similarity" else ("relative", "relative")
+field, title = ("score", "similarity") if color_by == "Score" else ("relative", "relative")
+# With many companies the cells are too narrow for numbers: colour carries the score, and
+# the tooltip and table view give the values.
+many = len(tickers) > 15
 
-order = [f"{companies[t]} ({t})" for t in companies]
+order = [f"{companies[t]} ({t})" for t in tickers]
 base = alt.Chart(view).encode(
     x=alt.X(
         "ticker:N",
-        sort=list(companies),
+        sort=tickers,
         title=None,
         scale=alt.Scale(paddingInner=0.04),  # gaps between cells show the page itself
-        axis=alt.Axis(orient="top", labelAngle=0, labelOverlap=False),
+        axis=alt.Axis(orient="top", labelAngle=-45 if many else 0, labelOverlap=False),
     ),
     y=alt.Y("topic:N", sort=shown, title=None, scale=alt.Scale(paddingInner=0.08)),
 )
@@ -114,7 +121,10 @@ labels = base.mark_text(fontSize=11).encode(
     text=alt.Text("score:Q", format=".2f"),
     color=alt.condition(alt.datum[field] > midpoint, alt.value("#ffffff"), alt.value("#31333f")),
 )
-st.altair_chart((heat + labels).properties(height=34 * len(shown) + 60), width="stretch")
+chart = heat if many else heat + labels
+st.altair_chart(chart.properties(height=34 * len(shown) + 70), width="stretch")
+if many:
+    st.caption("Hover over a cell for its score, or pick a sector to see the numbers.")
 
 st.subheader("One topic up close")
 left, right = st.columns([2, 3], gap="large")

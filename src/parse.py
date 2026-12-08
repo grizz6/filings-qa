@@ -11,11 +11,13 @@ cells, and inline-XBRL filings carry a hidden block of tagged data. The approach
 3. Pair each start with the next end and keep the LONGEST span. The table of contents
    produces a short span; the real section is by far the longest.
 
-Run:  python -m src.parse   (reads data/raw/manifest.json, writes data/sections/)
+Run:  python -m src.parse              (data/raw/manifest.json -> data/sections/)
+      python -m src.parse --previous   (data/raw_prev/ -> data/sections_prev/)
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
@@ -28,6 +30,8 @@ from src.config import ROOT
 
 RAW_DIR = ROOT / "data" / "raw"
 SECTIONS_DIR = ROOT / "data" / "sections"
+RAW_PREV_DIR = ROOT / "data" / "raw_prev"
+SECTIONS_PREV_DIR = ROOT / "data" / "sections_prev"
 
 # Sanity limits for a Risk Factors section, in words.
 MIN_WORDS = 1500
@@ -164,11 +168,17 @@ def parse_all(raw_dir: Path = RAW_DIR, out_dir: Path = SECTIONS_DIR) -> list[dic
 
 
 def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--previous", action="store_true", help="parse the previous 10-Ks")
+    args = p.parse_args()
+    raw_dir, out_dir = (
+        (RAW_PREV_DIR, SECTIONS_PREV_DIR) if args.previous else (RAW_DIR, SECTIONS_DIR)
+    )
     try:
-        stats = parse_all()
+        stats = parse_all(raw_dir, out_dir)
     except ParseError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
-        stats_file = SECTIONS_DIR / "stats.json"
+        stats_file = out_dir / "stats.json"
         if stats_file.exists():
             print(stats_file.read_text(), file=sys.stderr)
         sys.exit(1)
