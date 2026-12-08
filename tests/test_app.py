@@ -239,7 +239,7 @@ def test_setup_problems_name_missing_secrets(api):
     assert client.setup_problems() == []
 
 
-def test_ask_page_explains_missing_secrets(api):
+def test_ask_page_explains_missing_secrets(api, fresh_cache):
     api["/health"] = (200, {"status": "ok", "model": "m", "top_k": 8,
                             "llm_key_configured": False, "db_configured": False})  # fmt: skip
     at = page("Ask.py")
@@ -247,7 +247,7 @@ def test_ask_page_explains_missing_secrets(api):
     assert "Secrets" in at.error[0].value
 
 
-def test_ask_page_has_no_setup_error_when_configured(api):
+def test_ask_page_has_no_setup_error_when_configured(api, fresh_cache):
     at = page("Ask.py")  # the api fixture's default /health reports both secrets set
     assert len(at.error) == 0
 
@@ -553,3 +553,39 @@ def test_about_page_still_explains_when_the_company_list_fails(api, fresh_cache)
     api["/companies"] = (503, {"detail": "The API is down."})
     at = page("pages/5_About_the_Data.py")
     assert "down" in at.warning[0].value and len(at.subheader) == 4
+
+
+def asks(api):
+    return [kw["json"]["question"] for m, p, kw in api["_seen"] if p == "/ask"]
+
+
+def test_a_shared_link_answers_its_question_once(api):
+    api["/ask"] = (200, ANSWER)
+    at = AppTest.from_file(str(ROOT / "app" / "Ask.py"), default_timeout=30)
+    at.query_params["q"] = "What does Tesla say about supply chain risk?"
+    at.run()
+    assert not at.exception, at.exception
+    assert asks(api) == ["What does Tesla say about supply chain risk?"]
+    assert at.text_input[0].value == "What does Tesla say about supply chain risk?"
+    at.run()  # any later click must not ask again
+    assert len(asks(api)) == 1
+
+
+def test_answering_puts_the_question_in_the_address(api):
+    api["/ask"] = (200, ANSWER)
+    at = ask(page("Ask.py"), "How does Nike describe tariffs?")
+    assert at.query_params["q"] == "How does Nike describe tariffs?"
+
+
+def test_recent_questions_reopen_without_asking_again(api):
+    api["/ask"] = (200, ANSWER)
+    at = ask(page("Ask.py"), "First question?")
+    api["/ask"] = (200, {**ANSWER, "answer": "Second answer [1]."})
+    ask(at, "Second question?")
+    recent = [b for b in at.sidebar.button if b.label in ("First question?", "Second question?")]
+    assert [b.label for b in recent] == ["Second question?", "First question?"]
+    recent[1].click()
+    at.run()
+    assert len(asks(api)) == 2
+    assert any("Component shortages could delay production" in m.value for m in at.markdown)
+    assert at.text_input[0].value == "First question?"
