@@ -96,9 +96,13 @@ st.caption(
 )
 
 st.subheader("One company up close")
-pick = st.selectbox("Company", order)
+# ?company=TSLA opens that company; choosing one puts it in the address to share.
+label_of = dict(zip(summary["ticker"], summary["company"], strict=True))
+linked = label_of.get(st.query_params.get("company", ""))
+pick = st.selectbox("Company", order, index=order.index(linked) if linked in order else 0)
 row = summary[summary["company"] == pick].iloc[0]
 ticker = row["ticker"]
+st.query_params["company"] = ticker
 
 k = st.columns(4)
 k[0].metric("New paragraphs", int(row["new"]), border=True)

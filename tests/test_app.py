@@ -589,3 +589,14 @@ def test_recent_questions_reopen_without_asking_again(api):
     assert len(asks(api)) == 2
     assert any("Component shortages could delay production" in m.value for m in at.markdown)
     assert at.text_input[0].value == "First question?"
+
+
+def test_what_changed_opens_the_company_in_the_link_and_updates_it(api, fresh_cache):
+    api["/changes"] = (200, CHANGES)
+    api["/changes/NKE"] = (200, {"ticker": "NKE", "company": "Nike", "items": []})
+    at = AppTest.from_file(str(ROOT / "app" / "pages" / "4_What_Changed.py"), default_timeout=30)
+    at.query_params["company"] = "NKE"
+    at.run()
+    assert not at.exception, at.exception
+    assert at.selectbox[0].value == "Nike (NKE)"
+    assert at.query_params["company"] == "NKE"
