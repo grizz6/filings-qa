@@ -33,7 +33,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  INDEX_NAME: ${{ github.event_name == 'pull_request' && 'ci' || 'main' }}
+  # Only main writes the live index; pull requests and runs on other branches write "ci".
+  INDEX_NAME: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'main' || 'ci' }}
 
 jobs:
   build:
