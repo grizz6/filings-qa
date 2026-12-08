@@ -113,6 +113,84 @@ def test_a_page_still_searching_or_an_api_error_is_a_problem():
     assert live_check.classify(unavailable) == "problem"
 
 
+def test_a_transient_model_error_is_retried_until_a_cited_answer(clock):
+    cited = (
+        "Component shortages could delay production [1].\n"
+        "Answered in 4.7 s by m\n"
+        "Sources (1)\n"
+        "[1] Tesla (TSLA_1A_0002)\n"
+    )
+    page = ScriptedPage(
+        clock,
+        [
+            "The language model is unavailable right now. Try again in a minute.",
+            cited,
+        ],
+    )
+    outcome, shown = live_check.ask(page, "What does Tesla say about supply chain risk?")
+    assert outcome == "answered"
+    assert "Answered in 4.7 s" in shown
+    assert page.visits == 2
+
+
+def test_a_quota_error_is_not_retried(clock):
+    page = ScriptedPage(clock, ["The free Gemini quota is used up for today. Try again tomorrow."])
+    outcome, _shown = live_check.ask(page, "What does Tesla say about supply chain risk?")
+    assert outcome == "problem"
+    assert page.visits == 1
+
+
+class Control:
+    def __init__(self, n=0):
+        self.n = n
+
+    def count(self):
+        return self.n
+
+    def fill(self, value):
+        pass
+
+    def click(self):
+        pass
+
+
+class ScriptedFrame:
+    def __init__(self, text):
+        self.text = text
+
+    def get_by_role(self, role, name=None, **kwargs):
+        return Control(0)
+
+    def get_by_label(self, label):
+        return Control(1)
+
+    def locator(self, selector):
+        return self
+
+    def inner_text(self, timeout=None):
+        return self.text
+
+
+class ScriptedPage:
+    """Each visit shows the next scripted page of text."""
+
+    def __init__(self, clock, texts):
+        self.clock, self.texts = clock, list(texts)
+        self.visits = 0
+        self.frame = ScriptedFrame("")
+
+    @property
+    def frames(self):
+        return [self.frame]
+
+    def goto(self, url, **kwargs):
+        self.frame = ScriptedFrame(self.texts[self.visits])
+        self.visits += 1
+
+    def wait_for_timeout(self, ms):
+        self.clock[0] += ms / 1000
+
+
 class FakeLocator:
     def __init__(self, n=0, text=""):
         self.n, self.text = n, text

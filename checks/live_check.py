@@ -38,6 +38,11 @@ DONE = re.compile(
     r"|daily limit of questions|Gemini quota is used up|language model is unavailable"
     r"|Something went wrong|Questions are limited to"
 )
+# The app itself says to retry these. Quota, the daily limit and a missing setup do not
+# recover in a minute, so those still fail the run on the first response.
+RETRYABLE = re.compile(r"language model is unavailable|Something went wrong|is not reachable")
+RETRY_ATTEMPTS = 3
+RETRY_SECONDS = 60
 
 
 def app_frame(page, deadline: float):
@@ -131,7 +136,7 @@ def _page_text(frame) -> str:
         return ""
 
 
-def ask(page, question: str) -> tuple[str, str]:
+def ask_once(page, question: str) -> tuple[str, str]:
     """Ask one question in a fresh session; return (outcome, text the app shows)."""
     page.goto(APP_URL, wait_until="domcontentloaded", timeout=120_000)
     frame = app_frame(page, time.time() + WAKE_SECONDS)
@@ -147,6 +152,21 @@ def ask(page, question: str) -> tuple[str, str]:
     page.wait_for_timeout(1000)
     shown = _page_text(frame) or shown
     return classify(shown), shown.strip()
+
+
+def ask(page, question: str) -> tuple[str, str]:
+    """Ask, retrying a short model or network blip the app tells the visitor to retry."""
+    outcome, shown = "problem", ""
+    for attempt in range(RETRY_ATTEMPTS):
+        outcome, shown = ask_once(page, question)
+        if outcome != "problem" or attempt == RETRY_ATTEMPTS - 1 or not RETRYABLE.search(shown):
+            return outcome, shown
+        print(
+            f"Transient error; retrying in {RETRY_SECONDS} s ({attempt + 1}/{RETRY_ATTEMPTS})",
+            flush=True,
+        )
+        page.wait_for_timeout(RETRY_SECONDS * 1000)
+    return outcome, shown
 
 
 def main() -> None:
