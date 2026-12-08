@@ -144,7 +144,7 @@ def test_ask_shows_api_errors_as_warning(api):
 
 def test_monitoring_page_shows_kpis_charts_and_recent_questions(api):
     api["/stats"] = (200, STATS)
-    at = page("pages/5_Monitoring.py")
+    at = page("pages/6_Monitoring.py")
     metrics = {m.label: m.value for m in at.metric}
     assert metrics == {
         "Questions": "3",
@@ -162,14 +162,14 @@ def test_monitoring_page_with_no_questions_yet(api):
              "low_confidence_rate": None, "latency_p50_ms": None, "latency_p95_ms": None,
              "recent": []}  # fmt: skip
     api["/stats"] = (200, {**STATS, **empty})
-    at = page("pages/5_Monitoring.py")
+    at = page("pages/6_Monitoring.py")
     assert "No questions in this period yet" in at.info[0].value
     assert {m.label: m.value for m in at.metric}["Refusal rate"] == "–"
 
 
 def test_monitoring_page_when_api_is_down(api):
     api["/stats"] = requests.ConnectionError("refused")
-    at = page("pages/5_Monitoring.py")
+    at = page("pages/6_Monitoring.py")
     assert "not reachable" in at.warning[0].value
 
 
@@ -529,3 +529,27 @@ def test_what_changed_sector_filter_and_unavailable_data(api, fresh_cache):
     st.cache_data.clear()
     api["/changes"] = (503, {"detail": "Year-over-year changes are unavailable right now."})
     assert "unavailable" in page("pages/4_What_Changed.py").warning[0].value
+
+
+def test_about_page_explains_and_lists_companies_with_links(api, fresh_cache):
+    api["/companies"] = (200, [
+        {"ticker": "TSLA", "name": "Tesla", "sector": "Autos", "filing_date": "2026-01-29",
+         "source_url": "https://sec/t", "passages": 36},
+    ])  # fmt: skip
+    at = page("pages/5_About_the_Data.py")
+    assert [h.value for h in at.subheader] == [
+        "What the app reads",
+        "How an answer is made",
+        "How to read the scores",
+        "Limits",
+    ]
+    table = at.dataframe[0].value
+    assert table.iloc[0]["name"] == "Tesla" and table.iloc[0]["source_url"] == "https://sec/t"
+    text = " ".join(m.value for m in at.markdown)
+    assert "Below 0.40" in text and "best 8 are kept" in text
+
+
+def test_about_page_still_explains_when_the_company_list_fails(api, fresh_cache):
+    api["/companies"] = (503, {"detail": "The API is down."})
+    at = page("pages/5_About_the_Data.py")
+    assert "down" in at.warning[0].value and len(at.subheader) == 4

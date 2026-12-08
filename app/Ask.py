@@ -73,7 +73,7 @@ with st.form("ask", border=False):
 st.pills("Try", list(EXAMPLES), key="example", on_change=use_example)
 st.caption(
     f"Covers {n_companies} companies in {n_sectors} sectors, from Apple to Visa. Narrow the "
-    "search by sector or company in the sidebar."
+    "search by sector or company in the sidebar. New to 10-K filings? See About the data."
 )
 
 if submitted and question.strip():
