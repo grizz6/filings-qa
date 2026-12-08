@@ -3,7 +3,8 @@
   GET  /health   settings and whether the secrets are configured (never their values)
   POST /ask      {"question": "...", "settings": {...}} -> answer, citations, sources, latency
                  (each source: id, ticker, score, link, snippet and the full passage text)
-                 (settings, all optional: companies, passages, rerank, detail; src/settings.py)
+                 (settings, all optional: companies, sectors, passages, rerank, detail;
+                 src/settings.py)
   GET  /risk-map  risk topics x companies: best passage and similarity per cell (no LLM)
   POST /risk-map  same, with extra topics {"topics": {"name": "description"}}
   GET  /stats    monitoring summary of the question log (?days=14)
@@ -69,7 +70,7 @@ def create_app(answer_fn=None, log=None, cfg: dict | None = None, best_fn=None) 
             return answer(
                 question,
                 search_settings.apply(chosen, cfg),
-                tickers=chosen.companies,
+                tickers=search_settings.companies_to_search(chosen, question, cfg),
                 detail=chosen.detail,
             )
 
@@ -113,6 +114,8 @@ def create_app(answer_fn=None, log=None, cfg: dict | None = None, best_fn=None) 
             )
         if unknown := search_settings.unknown_companies(req.settings, cfg):
             raise HTTPException(422, f"Unknown companies: {', '.join(unknown)}.")
+        if unknown := search_settings.unknown_sectors(req.settings, cfg):
+            raise HTTPException(422, f"Unknown sectors: {', '.join(unknown)}.")
         today = datetime.now(UTC).replace(hour=0, minute=0, second=0, microsecond=0)
         try:
             asked_today = log.count_since(today)

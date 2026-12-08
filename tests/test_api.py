@@ -8,6 +8,7 @@ from src.llm import LLMError
 
 CFG = {
     "companies": {"TSLA": "Tesla", "NKE": "Nike"},
+    "sectors": {"Autos": ["TSLA"], "Consumer & retail": ["NKE"]},
     "risk_topics": {"Cyber": "cyber attacks"},
     "llm": {"model": "test-model"},
     "retrieval": {"top_k": 8},
@@ -222,8 +223,8 @@ def test_ask_passes_the_chosen_settings_to_the_answer(log):
         return fake_answer(question)
 
     body = {"question": "How are supply risks described?",
-            "settings": {"companies": ["TSLA"], "passages": 4, "rerank": False,
-                         "detail": "detailed"}}  # fmt: skip
+            "settings": {"companies": ["TSLA"], "sectors": ["Autos"], "passages": 4,
+                         "rerank": False, "detail": "detailed"}}  # fmt: skip
     assert client(log, answer_fn=answer_fn).post("/ask", json=body).status_code == 200
     assert seen["settings"].model_dump() == body["settings"]
 
@@ -232,6 +233,8 @@ def test_ask_rejects_unknown_companies_and_bad_settings(log):
     c = client(log)
     r = c.post("/ask", json={"question": "Supply risk?", "settings": {"companies": ["ZZZ"]}})
     assert r.status_code == 422 and "ZZZ" in r.json()["detail"]
+    r = c.post("/ask", json={"question": "Supply risk?", "settings": {"sectors": ["Mining"]}})
+    assert r.status_code == 422 and "Mining" in r.json()["detail"]
     r = c.post("/ask", json={"question": "Supply risk?", "settings": {"passages": 50}})
     assert r.status_code == 422
     assert log.rows == []  # rejected before any work or logging

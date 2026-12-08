@@ -35,3 +35,22 @@ def test_unknown_companies():
 def test_out_of_range_settings_are_rejected(bad):
     with pytest.raises(ValidationError):
         settings.SearchSettings(**bad)
+
+
+def test_sectors_limit_the_search_and_keep_a_named_company():
+    chosen = settings.SearchSettings(sectors=["Energy"])
+    assert settings.companies_to_search(chosen, "Who mentions oil prices?", CFG) == ["XOM", "CVX"]
+    assert settings.companies_to_search(chosen, "What does Chevron say?", CFG) == ["CVX"]
+    # A company outside the chosen sectors does not widen the search.
+    assert settings.companies_to_search(chosen, "What does Tesla say?", CFG) == ["XOM", "CVX"]
+
+
+def test_chosen_companies_win_over_sectors_and_nothing_chosen_means_the_question_decides():
+    both = settings.SearchSettings(companies=["NKE"], sectors=["Energy"])
+    assert settings.companies_to_search(both, "Anything?", CFG) == ["NKE"]
+    assert settings.companies_to_search(settings.SearchSettings(), "Tesla?", CFG) is None
+
+
+def test_unknown_sectors():
+    chosen = settings.SearchSettings(sectors=["Energy", "Mining"])
+    assert settings.unknown_sectors(chosen, CFG) == ["Mining"]
