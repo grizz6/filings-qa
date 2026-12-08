@@ -304,3 +304,21 @@ def test_changes_failures_are_503_without_details(log):
     for path in ("/changes", "/changes/TSLA"):
         r = c.get(path)
         assert r.status_code == 503 and "hunter2" not in r.text
+
+
+def test_companies_lists_sector_filing_and_passages(log):
+    overview = lambda: [("TSLA", "2026-01-29", "https://sec/t", 36)]  # noqa: E731
+    c = TestClient(api.create_app(answer_fn=fake_answer, log=log, cfg=CFG, overview_fn=overview))
+    rows = {r["ticker"]: r for r in c.get("/companies").json()}
+    assert rows["TSLA"] == {"ticker": "TSLA", "name": "Tesla", "sector": "Autos",
+                            "filing_date": "2026-01-29", "source_url": "https://sec/t",
+                            "passages": 36}  # fmt: skip
+    assert rows["NKE"]["filing_date"] is None and rows["NKE"]["passages"] == 0
+
+
+def test_companies_still_lists_names_when_the_database_is_down(log):
+    def broken():
+        raise RuntimeError("down")
+
+    c = TestClient(api.create_app(answer_fn=fake_answer, log=log, cfg=CFG, overview_fn=broken))
+    assert [r["ticker"] for r in c.get("/companies").json()] == ["TSLA", "NKE"]
