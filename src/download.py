@@ -1,5 +1,8 @@
 """Download the latest 10-K filing (HTML) for each company in config.yaml from SEC EDGAR.
 
+With --previous, download the 10-K before it instead (to data/raw_prev/), for the year-over-
+year comparison in src/changes.py.
+
 SEC rules followed here:
 * Every request sends a User-Agent of the form "Name email", read from the
   SEC_USER_AGENT environment variable (a repo secret in CI, .env locally).
@@ -8,11 +11,13 @@ SEC rules followed here:
 Output: data/raw/<TICKER>_10-K_<filing date>.htm plus data/raw/manifest.json, which
 records where each file came from (needed for citations later).
 
-Run:  python -m src.download
+Run:  python -m src.download              # latest 10-Ks -> data/raw/
+      python -m src.download --previous   # the 10-Ks before them -> data/raw_prev/
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
@@ -26,9 +31,11 @@ from src.config import ROOT, load_config
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik}.json"
+OLDER_SUBMISSIONS_URL = "https://data.sec.gov/submissions/{name}"
 ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession}/{document}"
 
 RAW_DIR = ROOT / "data" / "raw"
+RAW_PREV_DIR = ROOT / "data" / "raw_prev"
 MIN_INTERVAL_SECONDS = 0.2
 MAX_RETRIES = 4
 TIMEOUT_SECONDS = 60
@@ -98,28 +105,51 @@ def cik_lookup(client: SecClient) -> dict[str, str]:
     return {row["ticker"].upper(): pad_cik(row["cik_str"]) for row in data.values()}
 
 
+def ten_ks(filings: dict, ticker: str, company: str, cik: str):
+    """Original 10-Ks (not amendments) in one block of a submissions JSON, newest first."""
+    for i, form in enumerate(filings["form"]):
+        if form != "10-K":
+            continue
+        accession = filings["accessionNumber"][i]
+        document = filings["primaryDocument"][i]
+        url = ARCHIVE_URL.format(
+            cik=int(cik), accession=accession.replace("-", ""), document=document
+        )
+        yield Filing(
+            ticker=ticker,
+            company=company,
+            cik=cik,
+            form=form,
+            accession=accession,
+            filing_date=filings["filingDate"][i],
+            report_date=filings["reportDate"][i],
+            primary_document=document,
+            url=url,
+        )
+
+
 def latest_10k(submissions: dict, ticker: str, company: str, cik: str) -> Filing:
     """Pick the most recent original 10-K (not an amendment) from a submissions JSON."""
-    recent = submissions["filings"]["recent"]
-    for i, form in enumerate(recent["form"]):
-        if form == "10-K":
-            accession = recent["accessionNumber"][i]
-            document = recent["primaryDocument"][i]
-            url = ARCHIVE_URL.format(
-                cik=int(cik), accession=accession.replace("-", ""), document=document
-            )
-            return Filing(
-                ticker=ticker,
-                company=company,
-                cik=cik,
-                form=form,
-                accession=accession,
-                filing_date=recent["filingDate"][i],
-                report_date=recent["reportDate"][i],
-                primary_document=document,
-                url=url,
-            )
+    for filing in ten_ks(submissions["filings"]["recent"], ticker, company, cik):
+        return filing
     raise DownloadError(f"No 10-K found in recent filings for {ticker} (CIK {cik}).")
+
+
+def previous_10k(submissions: dict, ticker: str, company: str, cik: str, client) -> Filing:
+    """The original 10-K before the latest one.
+
+    Companies that file many other documents (banks issue thousands of prospectuses) can
+    push it out of the "recent" block, so the older blocks the JSON lists are read too.
+    """
+    found = list(ten_ks(submissions["filings"]["recent"], ticker, company, cik))
+    for older in submissions["filings"].get("files", []):
+        if len(found) >= 2:
+            break
+        block = client.get(OLDER_SUBMISSIONS_URL.format(name=older["name"])).json()
+        found.extend(ten_ks(block, ticker, company, cik))
+    if len(found) < 2:
+        raise DownloadError(f"No earlier 10-K found for {ticker} (CIK {cik}).")
+    return found[1]
 
 
 def download_all(
@@ -127,6 +157,7 @@ def download_all(
     client: SecClient,
     out_dir: Path = RAW_DIR,
     cik_overrides: dict[str, int | str] | None = None,
+    previous: bool = False,
 ):
     out_dir.mkdir(parents=True, exist_ok=True)
     ciks = cik_lookup(client)
@@ -136,9 +167,11 @@ def download_all(
         cik = ciks.get(ticker.upper())
         if cik is None:
             raise DownloadError(f"Ticker {ticker} not found in SEC ticker list.")
-        filing = latest_10k(
-            client.get(SUBMISSIONS_URL.format(cik=cik)).json(), ticker, company, cik
-        )
+        submissions = client.get(SUBMISSIONS_URL.format(cik=cik)).json()
+        if previous:
+            filing = previous_10k(submissions, ticker, company, cik, client)
+        else:
+            filing = latest_10k(submissions, ticker, company, cik)
         html = client.get(filing.url).content
         path = out_dir / f"{ticker}_10-K_{filing.filing_date}.htm"
         path.write_bytes(html)
@@ -151,16 +184,24 @@ def download_all(
 
 
 def main() -> None:
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("--previous", action="store_true", help="the 10-K before the latest")
+    args = p.parse_args()
+    out_dir = RAW_PREV_DIR if args.previous else RAW_DIR
     try:
         client = SecClient(user_agent())
         cfg = load_config()
         filings = download_all(
-            cfg["companies"], client, cik_overrides=cfg.get("cik_overrides") or {}
+            cfg["companies"],
+            client,
+            out_dir=out_dir,
+            cik_overrides=cfg.get("cik_overrides") or {},
+            previous=args.previous,
         )
     except DownloadError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         sys.exit(1)
-    print(f"Downloaded {len(filings)} filings to {RAW_DIR.relative_to(ROOT)}/")
+    print(f"Downloaded {len(filings)} filings to {out_dir.relative_to(ROOT)}/")
 
 
 if __name__ == "__main__":

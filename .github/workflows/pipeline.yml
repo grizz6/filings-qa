@@ -2,6 +2,7 @@ name: Data pipeline
 
 # Builds the data in the cloud:
 #   download (SEC EDGAR) -> parse Item 1A -> chunk -> embed -> Supabase pgvector
+#   then the previous 10-Ks -> parse -> compare with the latest -> risk_changes table
 # Pull requests write to a separate "ci" index so they never touch the "main" index.
 on:
   workflow_dispatch:
@@ -11,6 +12,7 @@ on:
       - src/parse.py
       - src/chunk.py
       - src/index.py
+      - src/changes.py
       - config.yaml
       - requirements*.txt
       - .github/workflows/pipeline.yml
@@ -21,6 +23,7 @@ on:
       - src/parse.py
       - src/chunk.py
       - src/index.py
+      - src/changes.py
       - config.yaml
       - requirements*.txt
       - .github/workflows/pipeline.yml
@@ -77,6 +80,17 @@ jobs:
           python -m src.index --index-name "$INDEX_NAME" --query "supply chain risk" --ticker TSLA
           python -m src.index --index-name "$INDEX_NAME" --query "cybersecurity breach"
 
+      - name: Download the previous 10-K filings
+        env:
+          SEC_USER_AGENT: ${{ secrets.SEC_USER_AGENT }}
+        run: python -m src.download --previous
+      - name: Extract their Risk Factors
+        run: python -m src.parse --previous
+      - name: Compare with the latest and store what changed (index ${{ env.INDEX_NAME }})
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: python -m src.changes --index-name "$INDEX_NAME"
+
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -84,5 +98,7 @@ jobs:
           path: |
             data/raw/
             data/sections/
+            data/raw_prev/manifest.json
+            data/sections_prev/
             data/chunks.jsonl
           retention-days: 30
