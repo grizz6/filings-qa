@@ -15,21 +15,37 @@ from src.config import load_config
 
 
 def company_aliases(cfg: dict) -> dict[str, str]:
-    """Map lowercase alias -> ticker: ticker, full name, first word of name, extra aliases."""
+    """Map alias -> ticker: ticker, full name, first word of name, extra aliases.
+
+    Single-letter tickers (V, F) and the first words in `no_short_name` are left out: they
+    would match stray letters or ordinary words ("bank"). Aliases written in capitals
+    (tickers such as COST, CAT, UPS) keep their case, because they only count when typed in
+    capitals: "cost" in a question is not Costco. All other aliases are lowercase.
+    """
     aliases: dict[str, str] = {}
+    no_short = set(cfg.get("no_short_name", []))
     for ticker, name in cfg["companies"].items():
-        names = {ticker, name, name.split()[0]}
+        names = {name}
+        if len(ticker) > 1:
+            names.add(ticker)
+        if ticker not in no_short:
+            names.add(name.split()[0])
         names.update(cfg.get("aliases", {}).get(ticker, []))
         for n in names:
-            aliases[n.lower()] = ticker
+            aliases[n if is_ticker_like(n) else n.lower()] = ticker
     return aliases
+
+
+def is_ticker_like(name: str) -> bool:
+    return name.isupper() and name.isalpha() and len(name) <= 5
 
 
 def detect_companies(question: str, cfg: dict) -> list[str]:
     """Tickers of the companies a question mentions, in order of first mention."""
     found: list[tuple[int, str]] = []
     for alias, ticker in company_aliases(cfg).items():
-        m = re.search(rf"(?<![\w-]){re.escape(alias)}(?:'s)?(?![\w-])", question, re.IGNORECASE)
+        flags = 0 if is_ticker_like(alias) else re.IGNORECASE
+        m = re.search(rf"(?<![\w-]){re.escape(alias)}(?:'s)?(?![\w-])", question, flags)
         if m:
             found.append((m.start(), ticker))
     tickers: list[str] = []

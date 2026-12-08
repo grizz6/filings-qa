@@ -19,6 +19,16 @@ VECTOR_ONLY = {**CFG, "retrieval": {**CFG["retrieval"], "rerank_model": None}}
         ("What fuel risks does Delta Air Lines face?", ["DAL"]),
         ("Compare Nike and Walmart on tariffs", ["NKE", "WMT"]),
         ("Which companies mention cybersecurity?", []),
+        ("What does Google say about antitrust?", ["GOOGL"]),
+        ("How does McDonald's describe franchise risk?", ["MCD"]),
+        ("Does Bank of America worry about deposits?", ["BAC"]),
+        ("What risks does J&J see from talc litigation?", ["JNJ"]),
+        ("Compare Visa and Ford on interest rates", ["V", "F"]),
+        ("How do bank regulations affect lenders?", []),  # "bank" alone is not BAC
+        ("What does Form 10-K item v say?", []),  # single letters are not V or F
+        ("How much does the plan cost?", []),  # lowercase "cost" is not COST (Costco)
+        ("What does COST say about membership fees?", ["COST"]),
+        ("Ups and downs in demand at Caterpillar", ["CAT"]),
     ],
 )
 def test_detect_companies(question, expected):

@@ -3,21 +3,66 @@
 companies:  # ticker -> name (the latest 10-K is downloaded for each)
   AAPL: Apple
   MSFT: Microsoft
-  TSLA: Tesla
-  JPM: JPMorgan Chase
-  WMT: Walmart
-  PFE: Pfizer
-  XOM: Exxon Mobil
-  NKE: Nike
+  NVDA: Nvidia
+  GOOGL: Alphabet
+  META: Meta Platforms
   NFLX: Netflix
+  DIS: Disney
+  VZ: Verizon
+  JPM: JPMorgan Chase
+  BAC: Bank of America
+  GS: Goldman Sachs
+  V: Visa
+  PFE: Pfizer
+  JNJ: Johnson & Johnson
+  UNH: UnitedHealth Group
+  LLY: Eli Lilly
+  XOM: Exxon Mobil
+  CVX: Chevron
+  WMT: Walmart
+  AMZN: Amazon
+  COST: Costco
+  NKE: Nike
+  KO: Coca-Cola
+  MCD: McDonald's
   DAL: Delta Air Lines
+  BA: Boeing
+  CAT: Caterpillar
+  UPS: UPS
+  TSLA: Tesla
+  F: Ford Motor
 
-# Extra names people use for a company in questions (ticker, full name and first word of
-# the name are always recognized). Used to search only that company's filing.
+# Every company belongs to exactly one sector (checked by tests/test_config.py).
+sectors:
+  Technology: [AAPL, MSFT, NVDA, GOOGL, META]
+  Media & telecom: [NFLX, DIS, VZ]
+  Financials: [JPM, BAC, GS, V]
+  Healthcare: [PFE, JNJ, UNH, LLY]
+  Energy: [XOM, CVX]
+  Consumer & retail: [WMT, AMZN, COST, NKE, KO, MCD]
+  Industrials & transport: [DAL, BA, CAT, UPS]
+  Autos: [TSLA, F]
+
+# Extra names people use for a company in questions. The full name, the first word of the
+# name and the ticker are recognized too, except single-letter tickers (V, F), which would
+# match stray letters, and the first words listed under no_short_name.
 aliases:
   JPM: [jp morgan, jpmorganchase, chase]
   XOM: [exxonmobil]
   DAL: [delta airlines]
+  GOOGL: [google]
+  META: [facebook]
+  DIS: [walt disney]
+  BAC: [bofa]
+  JNJ: [j&j, jnj]
+  UNH: [unitedhealthcare]
+  LLY: [lilly]
+  KO: [coke, coca cola]
+  MCD: [mcdonalds, mcdonald]
+  UPS: [united parcel service]
+  F: [ford]
+  V: [visa]
+no_short_name: [BAC, LLY]  # "Bank" and "Eli" are not how people name these companies
 
 # Use a specific SEC CIK instead of the one SEC's ticker list gives.
 # XOM: Exxon redomiciled to a new Texas holding company on 2026-07-01 that took over the
