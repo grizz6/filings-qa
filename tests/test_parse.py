@@ -135,3 +135,22 @@ def test_heading_on_same_line_as_first_sentence_is_stripped():
     <p>{RISK_BODY}</p><p>ITEM 1B. UNRESOLVED STAFF COMMENTS</p>"""
     section = parse.extract_risk_factors(html)
     assert section.startswith("In addition to the other information")
+
+
+def test_annual_report_layout_ends_at_the_next_bare_heading():
+    # McDonald's: a bare "RISK FACTORS" heading, sub-headings in capitals, then the next
+    # section ("CYBERSECURITY") with no Item 1B/1C/2 heading anywhere after it.
+    body = "Our business depends on many franchisees. " * 50
+    text = "\n".join(["Contents", "RISK FACTORS", "STRATEGY AND BRAND", body, "OPERATIONS",
+                      body, "CYBERSECURITY", "We maintain a security program.",
+                      "LEGAL PROCEEDINGS", "None."])  # fmt: skip
+    section = parse.find_risk_factors(text)
+    assert section.startswith("STRATEGY AND BRAND") and section.rstrip().endswith("franchisees.")
+    assert "security program" not in section
+
+
+def test_cybersecurity_subheading_does_not_cut_a_normal_section_short():
+    body = "Risk text. " * 50
+    text = "\n".join(["Item 1A. Risk Factors", body, "Cybersecurity", body,
+                      "Item 1B. Unresolved Staff Comments", "None."])  # fmt: skip
+    assert parse.find_risk_factors(text).count("Risk text.") == 100

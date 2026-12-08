@@ -48,6 +48,11 @@ END_RE = re.compile(
     r"|unresolved[ \t]+staff[ \t]+comments[ \t]*[.:]?[ \t]*)$",
     re.IGNORECASE | re.MULTILINE,
 )
+# Bare headings of the sections after Risk Factors, for filings without "Item" headings.
+FALLBACK_END_RE = re.compile(
+    r"^[ \t]*(?:cybersecurity|properties|legal[ \t]+proceedings)[ \t]*[.:]?[ \t]*$",
+    re.IGNORECASE | re.MULTILINE,
+)
 # Lines that are page furniture (page numbers, running headers/footers), not content.
 NOISE_RE = re.compile(
     r"^(?:\d{1,3}|page \d{1,3}|table of contents"
@@ -90,9 +95,9 @@ def html_to_text(html: str | bytes) -> str:
     return "\n".join(line for line in lines if line)
 
 
-def find_risk_factors(text: str) -> str:
-    """Return the body of the Risk Factors section (heading excluded)."""
-    ends = [m.start() for m in END_RE.finditer(text)]
+def _longest_span(text: str, end_re: re.Pattern) -> tuple[int, int] | None:
+    """The longest stretch from a section start to the next end heading, or None."""
+    ends = [m.start() for m in end_re.finditer(text)]
     best: tuple[int, int] | None = None
     for start in START_RE.finditer(text):
         end = next((e for e in ends if e > start.end()), None)
@@ -100,6 +105,18 @@ def find_risk_factors(text: str) -> str:
             continue
         if best is None or end - start.end() > best[1] - best[0]:
             best = (start.end(), end)
+    return best
+
+
+def find_risk_factors(text: str) -> str:
+    """Return the body of the Risk Factors section (heading excluded).
+
+    Filings laid out like an annual report (McDonald's) have no "Item 1B/1C/2" heading after
+    the section; their next section starts with a bare "Cybersecurity", "Properties" or
+    "Legal Proceedings" heading. Those are only tried when the usual ends find nothing,
+    because other filings use "Cybersecurity" as a sub-heading inside Risk Factors.
+    """
+    best = _longest_span(text, END_RE) or _longest_span(text, FALLBACK_END_RE)
     if best is None:
         raise ParseError("Could not find an 'Item 1A. Risk Factors' section.")
     lines = [line for line in text[best[0] : best[1]].strip().split("\n") if not is_noise(line)]
