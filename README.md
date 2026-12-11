@@ -200,3 +200,7 @@ tests/      Unit tests
 - The benchmark covers the first ten companies; the other twenty are not yet measured.
 - Answers are written by a language model; check the cited passages before relying on one.
   This is a research aid, not investment advice.
+
+## Built with
+
+Developed with [Claude Code](https://claude.com/claude-code) and Cursor as AI pair programmers.
